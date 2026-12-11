@@ -535,6 +535,26 @@ async function ensureFolder(app, path) {
 	await ensureFolder(app, path.split("/").slice(0, -1).join("/"));
 	try { await app.vault.createFolder(path); } catch (e) { /* raced into existence */ }
 }
+// Whole-file text at a vault path, through the Vault API (not the adapter).
+// readVaultText is null when the vault does not list a file there; writeVaultText
+// rewrites a listed file with vault.process, else creates it (callers make the
+// folder first).
+function hasVaultIndex(app) {
+	return !!(app && app.vault && typeof app.vault.getAbstractFileByPath === "function");
+}
+function vaultFileAt(app, path) {
+	const f = app.vault.getAbstractFileByPath(path);
+	return f instanceof TFile ? f : null;
+}
+async function readVaultText(app, path) {
+	const f = vaultFileAt(app, path);
+	return f ? app.vault.read(f) : null;
+}
+async function writeVaultText(app, path, text) {
+	const f = vaultFileAt(app, path);
+	if (f) await app.vault.process(f, () => text);
+	else await app.vault.create(path, text);
+}
 async function writeIfAbsent(app, path, content) {
 	path = normalizePath(path);
 	if (app.vault.getAbstractFileByPath(path)) return false;
@@ -612,7 +632,7 @@ async function ensureTemplate(app, settings, onProgress) {
 		);
 	}
 
-	if (have) await app.vault.modify(file, text);
+	if (have) await app.vault.process(file, () => text);
 	else {
 		await ensureFolder(app, path.split("/").slice(0, -1).join("/"));
 		await app.vault.create(path, text);
@@ -1050,13 +1070,12 @@ async function collectNotesFromVault(app, prefix, sourceOf) {
  * gen-onthisday-pack.js) and is never executed here. Every read is optional and
  * non-fatal — a vault with no pack yields {}, an empty (soon hidden) tab. No network. */
 async function buildOnThisDayFromVault(app) {
-	const adapter = app.vault.adapter;
-	if (!adapter || typeof adapter.read !== "function") return {}; // no raw-file access → no On This Day
+	if (!hasVaultIndex(app)) return {}; // no vault to read → no On This Day
 	for (const p of [ONTHISDAY_PACK_PATH, "data/on-this-day.json"]) {
 		try {
-			const packPath = normalizePath(p);
-			if (await adapter.exists(packPath)) {
-				const pack = JSON.parse(await adapter.read(packPath));
+			const text = await readVaultText(app, normalizePath(p));
+			if (text !== null) {
+				const pack = JSON.parse(text);
 				if (pack && typeof pack === "object") return pack;
 			}
 		} catch (e) {
@@ -1074,13 +1093,12 @@ async function buildOnThisDayFromVault(app) {
  * advertise a dictionary the page then fails to load. A vault with neither yields
  * null → no `lx` payload → the tab hides. No network, no code execution. */
 async function readLexiconMeta(app) {
-	const adapter = app.vault.adapter;
-	if (!adapter || typeof adapter.read !== "function") return null;
+	if (!hasVaultIndex(app)) return null;
 	try {
-		const metaPath = normalizePath(LEXICON_META_PATH);
-		if (!(await adapter.exists(metaPath))) return null;
-		if (!(await adapter.exists(normalizePath(LEXICON_PACK_PATH)))) return null;
-		const meta = JSON.parse(await adapter.read(metaPath));
+		const metaText = await readVaultText(app, normalizePath(LEXICON_META_PATH));
+		if (metaText === null) return null;
+		if (!vaultFileAt(app, normalizePath(LEXICON_PACK_PATH))) return null;
+		const meta = JSON.parse(metaText);
 		if (!meta || !meta.n) return null;
 		return { n: meta.n, hebrew: meta.hebrew, greek: meta.greek };
 	} catch (e) {
@@ -1097,13 +1115,12 @@ async function readLexiconMeta(app) {
  * nothing: meta alone would advertise a search the page then fails to run. A vault
  * with neither yields null → no `cx` payload → the tab hides. */
 async function readCommentaryIndexMeta(app) {
-	const adapter = app.vault.adapter;
-	if (!adapter || typeof adapter.read !== "function") return null;
+	if (!hasVaultIndex(app)) return null;
 	try {
-		const metaPath = normalizePath(CMINDEX_META_PATH);
-		if (!(await adapter.exists(metaPath))) return null;
-		if (!(await adapter.exists(normalizePath(CMINDEX_PACK_PATH)))) return null;
-		const meta = JSON.parse(await adapter.read(metaPath));
+		const metaText = await readVaultText(app, normalizePath(CMINDEX_META_PATH));
+		if (metaText === null) return null;
+		if (!vaultFileAt(app, normalizePath(CMINDEX_PACK_PATH))) return null;
+		const meta = JSON.parse(metaText);
 		if (!meta || !meta.n) return null;
 		/* A block's id is its POSITION in the index, so an index built against a
 		 * different set of cm-*.json files does not degrade — it points at the wrong
@@ -1151,7 +1168,7 @@ async function downloadOnThisDayPack(app) {
 	}
 	const packPath = normalizePath(ONTHISDAY_PACK_PATH);
 	await ensureFolder(app, packPath.split("/").slice(0, -1).join("/"));
-	await app.vault.adapter.write(packPath, JSON.stringify(pack));
+	await writeVaultText(app, packPath, JSON.stringify(pack));
 	return days.length;
 }
 
@@ -1165,13 +1182,12 @@ async function downloadOnThisDayPack(app) {
 const chShapeOk = (d) => !!(d && Array.isArray(d.eras) && Array.isArray(d.families) &&
 	Array.isArray(d.nodes) && d.nodes.length);
 async function buildChurchHistoryFromVault(app) {
-	const adapter = app.vault.adapter;
-	if (!adapter || typeof adapter.read !== "function") return null;
+	if (!hasVaultIndex(app)) return null;
 	for (const p of [CHURCHHISTORY_PACK_PATH, "data/church-history.json"]) {
 		try {
-			const packPath = normalizePath(p);
-			if (await adapter.exists(packPath)) {
-				const pack = JSON.parse(await adapter.read(packPath));
+			const text = await readVaultText(app, normalizePath(p));
+			if (text !== null) {
+				const pack = JSON.parse(text);
 				if (chShapeOk(pack)) return pack;
 			}
 		} catch (e) {
@@ -1197,7 +1213,7 @@ async function downloadChurchHistoryPack(app) {
 	}
 	const packPath = normalizePath(CHURCHHISTORY_PACK_PATH);
 	await ensureFolder(app, packPath.split("/").slice(0, -1).join("/"));
-	await app.vault.adapter.write(packPath, JSON.stringify(pack));
+	await writeVaultText(app, packPath, JSON.stringify(pack));
 	return pack.nodes.length;
 }
 
@@ -1226,9 +1242,9 @@ async function downloadLexiconPack(app) {
 	}
 	const packPath = normalizePath(LEXICON_PACK_PATH);
 	await ensureFolder(app, packPath.split("/").slice(0, -1).join("/"));
-	await app.vault.adapter.write(packPath, JSON.stringify(pack));
+	await writeVaultText(app, packPath, JSON.stringify(pack));
 	const hebrew = pack.filter((r) => r[0].charAt(0) === "H").length;
-	await app.vault.adapter.write(normalizePath(LEXICON_META_PATH), JSON.stringify({
+	await writeVaultText(app, normalizePath(LEXICON_META_PATH), JSON.stringify({
 		n: pack.length, hebrew, greek: pack.length - hebrew,
 		generated: new Date().toISOString().slice(0, 10),
 	}));
@@ -1304,7 +1320,7 @@ async function downloadMapsPack(app) {
 		got.push({ f, data });
 	}
 	await ensureFolder(app, normalizePath(DATA_PATH));
-	for (const { f, data } of got) await app.vault.adapter.write(normalizePath(f.path), JSON.stringify(data));
+	for (const { f, data } of got) await writeVaultText(app, normalizePath(f.path), JSON.stringify(data));
 	return got[0].data.p.length;
 }
 
@@ -1335,9 +1351,9 @@ async function downloadPlatesPack(app) {
 		try { body = r.json ?? JSON.parse(r.text); }
 		catch { throw new Error(`Plate ${p.i} was not valid JSON — nothing added.`); }
 		if (!plateBodyShapeOk(body)) throw new Error(`Plate ${p.i} has an unexpected shape — nothing added.`);
-		await app.vault.adapter.write(normalizePath(platePartPath(p.i)), JSON.stringify(body));
+		await writeVaultText(app, normalizePath(platePartPath(p.i)), JSON.stringify(body));
 	}
-	await app.vault.adapter.write(normalizePath(PLATES_INDEX_PATH), JSON.stringify(index));
+	await writeVaultText(app, normalizePath(PLATES_INDEX_PATH), JSON.stringify(index));
 	return index.plates.length;
 }
 
@@ -1521,11 +1537,11 @@ async function buildSearchIndex(app, htmlPath, onProgress, layers) {
 		const json = JSON.stringify(data[t]);
 		const f = vault.getAbstractFileByPath(p);
 		if (f instanceof TFile) {
-			// adapter.read, not cachedRead — no reason to hold a 4 MB string in
+			// vault.read, not cachedRead — no reason to hold a 4 MB string in
 			// Obsidian's read cache just to compare it. Unreadable → rewrite.
 			let prevJson = null;
-			try { prevJson = await vault.adapter.read(p); } catch (e) { /* rewrite */ }
-			if (prevJson !== json) await vault.modify(f, json);
+			try { prevJson = await vault.read(f); } catch (e) { /* rewrite */ }
+			if (prevJson !== json) await vault.process(f, () => json);
 		} else {
 			await vault.create(p, json);
 		}
@@ -1547,8 +1563,8 @@ async function buildSearchIndex(app, htmlPath, onProgress, layers) {
 		const json = JSON.stringify(ARTICLES.map((a) => a[7]));
 		if (abFile instanceof TFile) {
 			let prev = null;
-			try { prev = await vault.adapter.read(abPath); } catch (e) { /* rewrite */ }
-			if (prev !== json) await vault.modify(abFile, json);
+			try { prev = await vault.read(abFile); } catch (e) { /* rewrite */ }
+			if (prev !== json) await vault.process(abFile, () => json);
 		} else {
 			await vault.create(abPath, json);
 		}
@@ -1641,7 +1657,7 @@ async function buildSearchIndex(app, htmlPath, onProgress, layers) {
 
 	const outPath = normalizePath(htmlPath);
 	const existing = vault.getAbstractFileByPath(outPath);
-	if (existing instanceof TFile) await vault.modify(existing, html);
+	if (existing instanceof TFile) await vault.process(existing, () => html);
 	else {
 		await ensureFolder(app, outPath.split("/").slice(0, -1).join("/"));
 		await vault.create(outPath, html);
@@ -2483,7 +2499,7 @@ class BibleSearchView extends ItemView {
 				try { JSON.parse(json); }
 				catch (e) { throw new Error("Marks were not serialisable JSON — nothing written"); }
 				const f = this.app.vault.getAbstractFileByPath(MARKS_PATH);
-				if (f instanceof TFile) { await this.app.vault.modify(f, json); return; }
+				if (f instanceof TFile) { await this.app.vault.process(f, () => json); return; }
 				await ensureFolder(this.app, DATA_PATH);
 				await this.app.vault.create(MARKS_PATH, json);
 			};
@@ -3305,7 +3321,7 @@ class BibleSearchPlugin extends Plugin {
 		try {
 			if (!(this.app.vault.getAbstractFileByPath(normalizePath("tools/data")) instanceof TFolder)) return;
 			const cfg = Object.fromEntries(CONTENT_LAYERS.map((l) => [l.key, layerEnabled(this.settings.layers, l.key)]));
-			await this.app.vault.adapter.write(normalizePath("tools/data/search-layers.json"), JSON.stringify(cfg, null, 2) + "\n");
+			await writeVaultText(this.app, normalizePath("tools/data/search-layers.json"), JSON.stringify(cfg, null, 2) + "\n");
 		} catch (e) { /* config mirror is best-effort — never block a settings save */ }
 	}
 }
@@ -3330,6 +3346,7 @@ module.exports.__testables = {
 	MAPS_PACK_PATH, BASEMAP_PACK_PATH, MAP_PACK_FILES,
 	surveyTranslations, buildSearchIndex, importTranslation, writeIfAbsent,
 	isTranslationComplete, fetchJson, runSetupPipeline, computePending,
+	readVaultText, writeVaultText,
 };
 
 /* nosourcemap */
