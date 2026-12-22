@@ -102,9 +102,14 @@ Good to know:
   do not know the `marks` folder. While one is still in use:
   - On 1.2.0 or 1.3.0, editing a note before `marks.json` has caught up loses the text that
     device did not show, for good.
-  - A note made on 1.3.0 can be lost when an old `marks.json` replaces the new one and no
-    page is open that still shows it.
+  - A note written on an older version can still be lost, for example when an old
+    `marks.json` replaces the new one.
   - A mark removed on 1.2.0 can come back from a page that is open on another device.
+- **Before going back to an older version**, open Bible Search once on this one. Otherwise
+  the older version may not show your newest notes.
+- **Old words can come back** below a note that has two parts. It happens when another device
+  changed or deleted its part while you were still editing yours, also when nothing went
+  wrong. Your own words are kept. Delete the extra text once, and it stays away.
 - **If `marks.json` is missing**, wait for your sync service to bring it. Bible Search shows
   what the `marks` folder has, and does not make a new `marks.json` while that folder has a
   file from before or from another device. If it is lost for good, restore it from a backup.
@@ -117,8 +122,11 @@ Good to know:
   it again in this version, and it stays away.
 - **Set the clock right on every device.** Of a note only `marks.json` has and one written
   before it arrived, the first is shown alone when its time is later.
-- **Two devices set up from one backup** may share a file in the `marks` folder. A sync can
-  then lose marks made on one of them.
+- **Two devices set up from the same backup** may share a file in the `marks` folder. They are
+  then not protected from each other: a sync can lose marks, as before this version.
+- **If Bible Search says a note was not saved**, save it again before you close the page. In
+  rare cases, with `marks.json` missing too, that note can later hide one written on the same
+  verse on another device.
 - **To start again with no marks**, delete both `marks.json` and the `marks` folder.
 
 ## Opening a passage from elsewhere
