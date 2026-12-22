@@ -296,5 +296,69 @@ test('device-file-read-again-only-when-it-changes', async () => {
   d.vault._external(FOLDER + B + '.json', own({ nt: { [V]: { t: 'phone again', m: 120 } }, saw: { [V]: {} } }));
   t.eq((await openPage(d)).text(V), 'phone again', 'and again after a sync');
 });
+test('newer-unseen-note-arrives-while-typing', async () => {
+  // It is shown first, so the words the reader started from are no longer at the start.
+  const mine = own({ nt: { [V]: { t: 'x', m: 90 } }, saw: { [V]: {} } });
+  const c = 'cccccccccc', third = own({ nt: { [V]: { t: 'z', m: 80 } }, saw: { [V]: {} } });
+  const d = await device(A, START, { [FOLDER + A + '.json']: mine, [FOLDER + c + '.json']: third }), p = await openPage(d);
+  t.eq(p.text(V), 'x' + JOIN + 'z', 'two at first');
+  p.note(V, 'x and z, tidied');
+  d.vault._external(FOLDER + B + '.json', own({ nt: { [V]: { t: 'y', m: 85 } }, saw: { [V]: {} } }));
+  await wait(400);
+  t.eq(d.marks().nt[V].t, 'x and z, tidied' + JOIN + 'y', 'one in between is added, once');
+  p.note(V, 'all tidied');
+  d.vault._external(FOLDER + B + '.json', own({ nt: { [V]: { t: 'all tidied, and more', m: 9e14 } }, saw: { [V]: {} } }));
+  await wait(400);
+  t.eq(d.marks().nt[V].t, 'all tidied' + JOIN + 'all tidied, and more', 'and one that is newest');
+});
+test('saving-the-same-words-again-keeps-them-in-the-device-file', async () => {
+  const d = await device(A, START), p = await openPage(d), q = await openPage(d);
+  const mend = breakMain(d);
+  p.note(V, 'mine');
+  await failure(p.save());
+  mend();
+  await q.save();                         // another pane puts the note in marks.json
+  await p.save();
+  t.eq([d.marks().nt[V].t, file(d, A).nt[V].t], ['mine', 'mine'], 'in both files');
+  d.sync(START);                          // a sync takes it out of marks.json
+  t.eq((await openPage(d)).text(V), 'mine', 'and it returns');
+  const again = breakMain(d);
+  p.note(V, '');
+  await failure(p.save());
+  again();
+  await q.save();
+  await p.save();
+  t.eq([d.marks().nt[V], file(d, A).nt[V], typeof file(d, A).changed.nt[V]], [undefined, undefined, 'number'], 'a deletion sent again stays recorded as well');
+  // Words taken back before they were ever saved leave nothing behind.
+  breakMain(d);
+  p.note(W, 'never mind');
+  await failure(p.save());
+  p.note(W, '');
+  await failure(p.save());
+  t.eq(file(d, A).nt[W], undefined, 'and a note taken back is gone');
+});
+test('page-from-before-undoes-what-a-failed-save-kept', async () => {
+  const d = await device(A, marks({ nt: { [X]: { t: 'here', m: 5 } } }));
+  const win = { normalizeMarks: ({ v, sets, hl, bm, nt }) => ({ v, sets, hl, bm, nt }) };
+  d.open({ contentWindow: win, contentDocument: { addEventListener() {} } });
+  const m = win.normalizeMarks(JSON.parse(await win.bibleSearchLoadMarks())), send = () => win.bibleSearchSaveMarks(JSON.stringify(m));
+  let mend = breakMain(d);
+  m.hl = { [V]: 's1' }; m.bm = { [V]: 1 }; m.nt = { ...m.nt, [V]: { t: 'draft', m: Date.now() }, [X]: { t: 'here, longer', m: Date.now() } };
+  t.eq(await failure(send()), 'disk full', 'the save fails');
+  t.eq([file(d, A).hl[V], file(d, A).nt[X].t], ['s1', 'here, longer'], 'but this device has it');
+  m.hl = {}; m.bm = {}; delete m.nt[V]; m.nt[X] = { t: 'here, longer still', m: Date.now() + 5 };
+  mend();
+  await send();
+  const now = d.marks();
+  t.eq([now.hl, now.bm, now.nt[V], now.nt[X].t], [{}, {}, undefined, 'here, longer still'], 'what was undone stays undone, and the words are there once');
+  t.eq((await openPage(d)).marks.hl, {}, 'also when it is opened again');
+  mend = breakMain(d);
+  m.nt[X] = { t: 'a slip', m: Date.now() + 9 };
+  await failure(send());
+  m.nt[X] = { t: 'here, longer still', m: Date.now() + 10 };
+  mend();
+  await send();
+  t.eq([d.marks().nt[X].t, file(d, A).nt[X].t], ['here, longer still', 'here, longer still'], 'and a note put back as it was is that again');
+});
 
 (async () => { const only = process.argv[2]; await H.runCases(cases.filter(([n]) => !only || n.includes(only))); t.done('Each device keeps its own marks file, safely'); })();

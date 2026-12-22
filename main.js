@@ -762,6 +762,17 @@ function marksText(marks) {
 	if (text.length > MARKS_MAX) throw new Error("Marks file is too large to save");
 	return text;
 }
+// The notes joined in `text` other than those joined in `words`, or null unless it has
+// all of those.
+function otherNotes(text, words) {
+	const rest = text.split(NOTE_JOIN);
+	for (const part of words.split(NOTE_JOIN)) {
+		const i = rest.indexOf(part);
+		if (i < 0) return null;
+		rest.splice(i, 1);
+	}
+	return rest;
+}
 // mergeMarks on what the file holds. `file` is never altered; it is what comes back
 // when nothing differs.
 function mergeInto(file, mine, base) {
@@ -777,8 +788,11 @@ function mergeInto(file, mine, base) {
 			if (kind === "nt" && hasOwn(from, k) && a && a.text && b.text && a.text !== b.text) {
 				const began = asObject(from[k]);
 				if (began.t !== a.text || markTime(began.m) !== a.m) {
+					// What the file has besides the words the reader started from.
+					const others = began.t && otherNotes(a.text, began.t);
 					w = {
-						text: b.text + (began.t && a.text.startsWith(began.t) ? a.text.slice(began.t.length) : NOTE_JOIN + a.text),
+						text: others ? [b.text, ...others].join(NOTE_JOIN)
+							: b.text + (began.t && a.text.startsWith(began.t) ? a.text.slice(began.t.length) : NOTE_JOIN + a.text),
 						m: Math.min(TIME_MAX, Math.max(a.m, b.m) + 1), raw: a.raw,
 					};
 				}
@@ -1007,7 +1021,7 @@ function recordMarks(mainText, devices, me, mine, base) {
 	const list = deviceNotes(devices), shown = markEntries("nt", view);
 	for (const [k, sent] of Object.entries(asObject(asObject(base).sent))) {
 		const a = shown.get(k);
-		if (hasOwn(from, k) && sent && a && a.text && a.m >= sent.m && a.text.startsWith(sent.t)) from[k] = sent;
+		if (hasOwn(from, k) && sent && a && a.text && a.m >= sent.m && (a.text.startsWith(sent.t) || otherNotes(a.text, sent.t))) from[k] = sent;
 	}
 	const merged = mergeInto(view, withoutCopies(mine, from, list, asObject(base).given), { nt: from, seed });
 
@@ -1243,18 +1257,25 @@ class MarksFiles {
 	 * written first, so what the reader did is on disk even when marks.json cannot be.
 	 * `base` is what a current page sends along (see mergeMarks), or null from an older
 	 * one. `pane` is what is known of that page between saves:
-	 *   marks, seed   an older page: what it holds, moved on once a save has succeeded
+	 *   marks, seed   an older page: what it held at its last save; for notes, its last that succeeded
 	 *   given         see noteCopies
 	 *   unsaved       verse → a note of its that is in the device file but not in
 	 *                 marks.json, as the page still counts it as unsaved: { was, now } of
 	 *                 the device file, and `sent` by the page */
 	save(mine, base, pane) {
 		return this.inTurn(async () => {
+			let kept = null;
 			if (!base) {
 				const dated = pane.marks ? dateMarks(mine, pane.marks, Date.now()) : { marks: mine, from: {} };
 				mine = dated.marks;
-				base = { nt: dated.from, seed: pane.seed };
-				pane.next = mine;
+				// A note put back to what it was since a failed save is a change too.
+				const was = markEntries("nt", pane.marks), from = dated.from;
+				for (const k of Object.keys(pane.unsaved)) {
+					const a = was.get(k);
+					if (!hasOwn(from, k)) from[k] = a && a.text ? { t: a.text, m: a.m } : null;
+				}
+				base = { nt: from, seed: pane.seed };
+				kept = mine;
 			}
 			for (let tries = 1; ; tries++) {
 				let main, broken = null;
@@ -1265,13 +1286,19 @@ class MarksFiles {
 					main = this.lastMain;
 				}
 				const text = await this.saveOwn(main, mine, base, pane);
+				// The device file has it, whatever happens next, so taking it back is a change.
+				// Notes wait until marks.json has them too: see `unsaved`.
+				if (kept && pane.marks) {
+					const { nt, changed } = pane.marks;
+					pane.marks = { ...kept, nt, changed: { ...kept.changed, nt: asObject(changed).nt } };
+				}
 				if (broken) throw broken;
 				if (text !== main && !(await this.writeMain(main, text))) {
 					if (tries < 5) continue;
 					throw new Error("marks.json keeps changing — try again in a moment");
 				}
 				pane.unsaved = {};
-				if (pane.next) pane.marks = pane.next;
+				if (kept) pane.marks = kept;
 				noteCopies(parseMarks(text), pane.given);
 				this.lastMain = text;
 				return text;
@@ -1295,15 +1322,19 @@ class MarksFiles {
 			before = now === null ? {} : parseMarks(now);
 			// What this page saved the last time is taken out and saved afresh, so that a
 			// note which reached marks.json since is joined to it, not hidden behind it.
-			let aside = false;
+			const aside = [];
 			for (const k of again) {
 				if (JSON.stringify(ownNote(before, k)) !== JSON.stringify(pane.unsaved[k].now)) continue;
 				before = withOwnNote(before, k, pane.unsaved[k].was);
-				aside = true;
+				aside.push(k);
 			}
 			if (now !== null) devices[me] = before;
 			saved = recordMarks(main, devices, me, mine, { ...base, given: pane.given, sent });
-			return saved.changed || aside ? marksText(saved.changed ? saved.own : before) : now;
+			// Sent again as it was, and nothing new in it, as another pane has put it in
+			// marks.json since: it stays in this file too.
+			const notes = markEntries("nt", mine), words = (k) => (notes.has(k) && notes.get(k).text) || null;
+			for (const k of aside) if (!saved.touched.has(k) && words(k) === (sent[k] ? sent[k].t : null)) saved.own = withOwnNote(saved.own, k, pane.unsaved[k].now);
+			return saved.changed || aside.length ? marksText(saved.own) : now;
 		};
 		if (f instanceof TFile) await this.app.vault.process(f, record);
 		else {
