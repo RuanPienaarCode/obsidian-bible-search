@@ -8,19 +8,19 @@
    not run has not passed.
 
    helpers/dictionary-refs.json lists what each field must name, in order. It was read from
-   the source, StrongGreek.xml and StrongHebrew.xml of github.com/openscriptures/strongs
-   (public domain), not from the dictionary. It holds every definition and KJV line that
+   the source by helpers/make-dictionary-refs.cjs, not from the dictionary. It holds every definition and KJV line that
    names another word, every Greek origin that names a Hebrew one, and the Hebrew origins the
-   dictionary once cut short; for the other origins it has their total. */
+   dictionary once cut short. `origins` is the SHA-256 of the numbers in every origin. */
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
 const TEMPLATE = process.env.BIBLE_SEARCH_TEMPLATE;
 if (!TEMPLATE || !fs.existsSync(TEMPLATE)) {
   console.error(`NOT RUN — BIBLE_SEARCH_TEMPLATE ${TEMPLATE ? 'names no file: ' + TEMPLATE : 'is not set'}. See the top of tests/dictionary.test.cjs.`);
   process.exit(1);
 }
 const raw = fs.readFileSync(path.resolve(path.dirname(TEMPLATE), '..', 'data', 'lexicon.json'), 'utf8');
-const rows = JSON.parse(raw);
+const rows = JSON.parse(raw.replace(/^\uFEFF/, ''));
 const refs = require('./helpers/dictionary-refs.json');
 const FIELD = { def: 4, kjv: 5, deriv: 6 };
 const LAST = { G: 5624, H: 8674 };
@@ -41,15 +41,14 @@ const cases = {
     none(wrong, 'fields differ');
   },
   'no other entry names a word of the other language, or one the source does not name': () => {
-    const wrong = [];
-    let total = 0;
+    const wrong = [], origins = crypto.createHash('sha256');
     for (const r of rows) for (const [field, i] of Object.entries(FIELD)) {
       const found = numbers(r[i]);
-      if (field === 'deriv') total += found.length;
+      if (field === 'deriv' && found.length) origins.update(`${r[0]} ${found.join(' ')}\n`);
       if (!refs[field][r[0]] && (field === 'deriv' ? found.some((n) => n[0] !== r[0][0]) : found.length)) wrong.push(`${r[0]}: ${r[i]}`);
     }
     none(wrong, 'fields');
-    if (total !== refs.derivRefs) throw new Error(`the origins name ${total} words, the source ${refs.derivRefs}`);
+    if (origins.digest('hex') !== refs.origins) throw new Error('an origin names another word than the source does');
   },
   'no reference points past the end of its dictionary': () => {
     none(rows.flatMap((r) => Object.values(FIELD).flatMap((i) => numbers(r[i])).filter((n) => +n.slice(1) > LAST[n[0]]).map((n) => `${r[0]} ${n}`))

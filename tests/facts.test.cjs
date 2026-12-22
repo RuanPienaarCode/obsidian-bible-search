@@ -90,10 +90,9 @@ test('every day on the map says what On This Day says', () => {
   }
 });
 test('no history text shows the brackets of a note link', () => {
-  for (const f of ['church-history', 'history-map', 'on-this-day']) {
-    const left = vault(`data/${f}.json`).match(/\[\[[^"\[\]{\d-][^\]]*\]\]/g);   // nested lists start with [[" or a number
-    if (left) throw new Error(`${left.length} links in ${f}.json, the first: ${left[0]}`);
-  }
+  const texts = (x) => (typeof x === 'string' ? [x] : x && typeof x === 'object' ? Object.values(x).flatMap(texts) : []);
+  const left = texts([church, map, days]).filter((s) => /\[\[|\]\]/.test(s));
+  if (left.length) throw new Error(`${left.length} texts, the first: ${left[0]}`);
 });
 test('the Azusa revival is pinned where it began, and its church where it met', () => {
   const [, , , lat, lng, place] = one(map.otd.filter((d) => d[0] === '04-09' && d[1] === 'The Azusa Street Revival begins'), 'the 9 April pin');
