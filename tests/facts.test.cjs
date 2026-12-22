@@ -64,7 +64,7 @@ const FACTS = [
   ['the dictionary credit on a word card', wordCard, [/Strong's Hebrew and Greek dictionaries/, /public domain/, /Open Scriptures/], []],
   ['the dictionary credit in the plugin README', plugin('README.md'), [/Strong's Hebrew and Greek dictionaries/, /github\.com\/openscriptures\/strongs/], []],
   ['the dictionary credit in the vault README', vault('README.md'), [/Strong's Hebrew and Greek dictionaries/, /github\.com\/openscriptures\/strongs/], []],
-  ['emblems that may be trademarks', emblemNote, [/United Methodist/, /Adventist/, /Mennonite/, /Hussite/, /may be trademarks/, /not as any claim of endorsement/], [/emblems are public-domain/]],
+  ['emblems that may be trademarks', emblemNote, [/Adventist/, /Mennonite/, /Hussite/, /may be trademarks/, /not as any claim of endorsement/], [/emblems are public-domain/]],
 ];
 
 const cases = FACTS.map(([name, raw, there, gone]) => [name, () => {
@@ -97,6 +97,12 @@ test('the Azusa revival is pinned where it began, and its church where it met', 
   // 216 North Bonnie Brae Street, by OpenStreetMap and the US Census address search.
   if (Math.abs(lat - 34.0671) > 0.0005 || Math.abs(lng + 118.2669) > 0.0005) throw new Error(`9 April is at ${lat}, ${lng}`);
   same(one(map.ch.filter((c) => c[0] === 'azusa'), 'azusa')[6], 'Azusa Street, Los Angeles', 'the church');
+});
+test('the Methodist family shows the symbol the page draws, not a logo', () => {
+  if (!church.nodes.some((n) => n.family === 'methodist')) throw new Error('no Methodist branches in the tree');
+  if (church.emblems.methodist) throw new Error('the pack still has a logo: ' + church.emblems.methodist.file);
+  if (!/\n\s*methodist:'<path d="[^"]+"\/>/.test(between(page, 'const CH_ICON', '\n};'))) throw new Error('the page draws no Methodist symbol');
+  for (const family of ['restoration', 'radical', 'forerunner']) if (!church.emblems[family]) throw new Error('the logo is gone for ' + family);
 });
 test('an emblem that needs a credit has one on the page', () => {
   const owed = Object.values(church.emblems).filter((e) => !/^(public domain|cc0)$/i.test(e.licence));
