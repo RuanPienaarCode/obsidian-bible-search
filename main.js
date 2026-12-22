@@ -537,8 +537,7 @@ async function ensureFolder(app, path) {
 }
 // Whole-file text at a vault path, through the Vault API (not the adapter).
 // readVaultText is null when the vault does not list a file there; writeVaultText
-// rewrites a listed file with vault.process, else creates it (callers make the
-// folder first).
+// replaces the file there, else creates it (callers make the folder first).
 function hasVaultIndex(app) {
 	return !!(app && app.vault && typeof app.vault.getAbstractFileByPath === "function");
 }
@@ -552,8 +551,63 @@ async function readVaultText(app, path) {
 }
 async function writeVaultText(app, path, text) {
 	const f = vaultFileAt(app, path);
-	if (f) await app.vault.process(f, () => text);
-	else await app.vault.create(path, text);
+	if (f) {
+		// process reads before it writes, so a file that cannot be read could never be
+		// repaired. The whole file is being replaced, so write it without reading.
+		try { await app.vault.process(f, () => text); }
+		catch (e) { await app.vault.modify(f, text); }
+		return;
+	}
+	try { await app.vault.create(path, text); }
+	catch (e) {
+		// On disk, but the vault has not listed it yet: create refuses, and there is
+		// no TFile to modify. Only the adapter can reach it.
+		if (!(await app.vault.adapter.exists(path))) throw e;
+		await app.vault.adapter.write(path, text);
+	}
+}
+
+/* Is there something at the page's path that this plugin did not make? The path is
+ * typed by hand or picked from the vault's HTML files, and a build replaces whatever
+ * is there. Pages carry no marker of their own, so they are known by what every
+ * published template has had since the first: its title and its theme hook. Either
+ * will do — a page cut short has only the title, a customised one may have only the
+ * hook. The template has both, and an unfilled __STRUCT__ gives it away. A template
+ * someone has rewritten may have neither: its page is known by the template's own
+ * text, which it repeats in full around the filled slots.
+ * Returns the reason to refuse, for a person to read, or null. */
+const isSearchPage = (text) =>
+	(text.includes("<title>Bible Search — Bible Study</title>") || text.includes("window.setBibleSearchTheme =")) &&
+	!text.includes("const STRUCT = __STRUCT__");
+function isPageFrom(template, text) {
+	const parts = (template || "").split(/__[A-Z_]+__/);
+	if (parts.length < 2 || !parts[0].trim() || !text.startsWith(parts[0])) return false;
+	let at = 0;
+	return parts.every((part) => {
+		const i = text.indexOf(part, at);
+		at = i + part.length;
+		return i >= 0;
+	});
+}
+async function pagePathProblem(app, htmlPath) {
+	const path = normalizePath(htmlPath);
+	const f = app.vault.getAbstractFileByPath(path);
+	const advice = "Move that file, or choose another path for the search page in Settings → Bible Search.";
+	let text;
+	try {
+		if (f instanceof TFile) text = await app.vault.read(f);
+		else if (await app.vault.adapter.exists(path)) text = await app.vault.adapter.read(path);
+		else return /\.html$/i.test(path) ? null : `“${path}” doesn’t end in .html, so the search page can’t be saved there. Choose another path in Settings → Bible Search.`;
+	} catch (e) {
+		// At its usual path an unreadable page is still ours to repair.
+		return path === DEFAULT_SETTINGS.htmlPath ? null
+			: `“${path}” could not be read, so it was not replaced. If it is still syncing, try again in a moment. ${advice}`;
+	}
+	// An interrupted write can leave a page empty; there is nothing in it to lose.
+	if (!text.trim() || isSearchPage(text)) return null;
+	const template = await readVaultText(app, normalizePath(TEMPLATE_PATH)).catch(() => null);
+	return path !== normalizePath(TEMPLATE_PATH) && isPageFrom(template, text) ? null
+		: `“${path}” isn’t a Bible Search page, so it was not replaced. ${advice}`;
 }
 async function writeIfAbsent(app, path, content) {
 	path = normalizePath(path);
@@ -764,6 +818,9 @@ async function importTranslation(app, spec, onProgress) {
  * an empty problems list means setup is finished and the ticket can go.
  */
 async function runSetupPipeline(app, htmlPath, pending, onProgress, layers, settings) {
+	// Before the downloads, not after minutes of them.
+	const badPath = await pagePathProblem(app, htmlPath);
+	if (badPath) throw new Error(badPath);
 	const problems = [];
 	for (const spec of pending) {
 		try {
@@ -1401,6 +1458,8 @@ async function downloadPrayersPack(app) {
 
 async function buildSearchIndex(app, htmlPath, onProgress, layers) {
 	const vault = app.vault;
+	const badPath = await pagePathProblem(app, htmlPath);
+	if (badPath) throw new Error(badPath);
 	const { translations } = surveyTranslations(app);
 	if (!translations.length) {
 		throw new Error("No Bible text found under Bible/ — download or import a translation first.");
@@ -1541,7 +1600,7 @@ async function buildSearchIndex(app, htmlPath, onProgress, layers) {
 			// Obsidian's read cache just to compare it. Unreadable → rewrite.
 			let prevJson = null;
 			try { prevJson = await vault.read(f); } catch (e) { /* rewrite */ }
-			if (prevJson !== json) await vault.process(f, () => json);
+			if (prevJson !== json) await writeVaultText(app, f.path, json);
 		} else {
 			await vault.create(p, json);
 		}
@@ -1564,7 +1623,7 @@ async function buildSearchIndex(app, htmlPath, onProgress, layers) {
 		if (abFile instanceof TFile) {
 			let prev = null;
 			try { prev = await vault.read(abFile); } catch (e) { /* rewrite */ }
-			if (prev !== json) await vault.process(abFile, () => json);
+			if (prev !== json) await writeVaultText(app, abFile.path, json);
 		} else {
 			await vault.create(abPath, json);
 		}
@@ -1657,7 +1716,7 @@ async function buildSearchIndex(app, htmlPath, onProgress, layers) {
 
 	const outPath = normalizePath(htmlPath);
 	const existing = vault.getAbstractFileByPath(outPath);
-	if (existing instanceof TFile) await vault.process(existing, () => html);
+	if (existing instanceof TFile) await writeVaultText(app, existing.path, html);
 	else {
 		await ensureFolder(app, outPath.split("/").slice(0, -1).join("/"));
 		await vault.create(outPath, html);
@@ -1734,6 +1793,8 @@ class OnboardingWizard extends Modal {
 		if (step === "locate") {
 			const path = normalizePath((this.data.htmlPath || "").trim());
 			if (!path || path === "/") { new Notice("Enter a vault path for the search HTML."); return; }
+			const bad = await pagePathProblem(this.app, path);
+			if (bad) { new Notice(bad, 10000); return; }
 			this.data.htmlPath = path;
 			this.mode = this.detectExisting(path) ? "connect" : "create";
 		}
@@ -1822,7 +1883,7 @@ class OnboardingWizard extends Modal {
 		c.createEl("p", {
 			text:
 				`Found "${this.data.htmlPath}"${size} — connecting to it. ` +
-				"Nothing in the vault is touched; the next step just confirms a preference.",
+				"It is only rebuilt if you change which layers it includes.",
 		});
 	}
 
@@ -3200,6 +3261,9 @@ class BibleSearchPlugin extends Plugin {
 			if (t === "kept-unverified") new Notice(`The ${VAULT_TAG} search template didn't match this release's checksum, so your current one was kept.`, 10000);
 			const r = await buildSearchIndex(this.app, this.settings.htmlPath, (m) => notice.setMessage(m), this.settings.layers);
 			notice.hide();
+			// The page's own text is often unchanged — verses and article bodies live
+			// beside it — so its modify event cannot be relied on to refresh open views.
+			this.refreshViews();
 			const extras = [
 				r.articles && `${r.articles} articles`,
 				r.topics && `${r.topics} topics`,
@@ -3291,6 +3355,7 @@ class BibleSearchPlugin extends Plugin {
 		// Debounce so open views re-render once, after the writes settle — avoids torn
 		// reads and back-to-back renders.
 		clearTimeout(this._refreshTimer);
+		if (this._unloaded) return;   // a rebuild can outlive the plugin being disabled
 		this._refreshTimer = setTimeout(() => {
 			// The file was rewritten — drop the cached Blob so the re-render reads the
 			// new bytes. (render() also guards on mtime/size; this frees the stale
