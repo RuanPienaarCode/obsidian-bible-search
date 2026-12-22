@@ -3,7 +3,7 @@
    real plugin and up to two panes each, clocks that are wrong, a sync that replaces
    marks.json whole or takes it away, device files that come late, restarts, and writes
    of marks.json, of the device's own file or of both that fail, once or several times
-   in a row.
+   in a row. Sometimes a save leaves while one that will fail is still under way.
 
      node tests/device-random.test.cjs                    a fixed set of runs
      node tests/device-random.test.cjs older 123          one run, with its steps
@@ -131,7 +131,7 @@ async function trial(kind, seed) {
   let s = (seed * 2654435761 + KINDS.indexOf(kind) * 97 + 1) % 4294967296;
   // mulberry32
   const rnd = (n) => { s = (s + 0x6D2B79F5) | 0; let x = Math.imul(s ^ (s >>> 15), 1 | s); x = (x + Math.imul(x ^ (x >>> 7), 61 | x)) ^ x; return ((x ^ (x >>> 14)) >>> 0) % n; };
-  const log = [], problems = [], count = { clock: 0, same: 0, again: 0, kept: 0, avoided: 0, blind: 0 };
+  const log = [], problems = [], count = { clock: 0, same: 0, again: 0, kept: 0, avoided: 0, blind: 0, overlap: 0 };
   const say = (...a) => log.push(a.join(' '));
   let clock = 100000, bits = 0n, words = 0, on = null;
   const bit = () => { bits = bits ? bits << 1n : 1n; return bits; };
@@ -161,7 +161,7 @@ async function trial(kind, seed) {
       const d = { ...plain, i, name: 'ABC'[i], own: FOLDER + IDS[i] + '.json', skew: [0, rnd(3) ? 0 : 5000, rnd(3) ? 0 : -3000][i], panes: [], fail: '', during: false, knows: known, file: new Map(), synced: new Map(), older: kind === 'older' || (kind === 'mixed' && i === 1) };
       if (start !== null) { d.synced.set(MAIN, start); d.file.set(MAIN, known); }
       const { process, create } = d.vault, store = d.vault._store;
-      const fails = (path) => (path === MAIN ? d.fail === 'main' || d.fail === 'both' : d.fail === 'own' || d.fail === 'both');
+      const fails = (path) => (path === MAIN ? d.fail === 'main' || d.fail === 'both' : d.fail === 'own' || d.fail === 'both' || (d.fail === 'once' && !(d.fail = '')));
       // `knows` of a file moves on when the plugin writes it.
       d.vault.process = async (f, fn) => {
         if (f.path === MAIN && d.during) { d.during = false; arrive(d, MAIN); }
@@ -208,10 +208,17 @@ async function trial(kind, seed) {
       }
     };
     const look = (d, p) => { check(p.marks.nt, `${d.name}${p.n}`, d); p.sees |= d.knows; };
-    const save = async (d, p) => {
+    const save = async (d, p, twice) => {
       const knew = d.knows, writes = d.vault._writes.length;
       d.knows |= p.sees;
-      const error = await p.save();
+      let error;
+      if (twice) {
+        d.fail = 'once';
+        const one = p.save(), two = p.save();
+        if (await one) { count.overlap++; say(`   ${d.name}${p.n} saves twice at once, the first fails`); }
+        error = await two;
+        if (d.fail === 'once') d.fail = '';
+      } else error = await p.save();
       if (d.vault._writes.length === writes && error) d.knows = knew;
       const own = stored(d, d.own), main = stored(d, MAIN);
       if (!error && p.mine.some((v) => own.saw && own.saw[v.k] && 'main' in own.saw[v.k])) count.blind++;
@@ -327,7 +334,7 @@ async function trial(kind, seed) {
       const k = VERSES[rnd(VERSES.length)], trouble = rnd(3) === 0;
       if (trouble) { d.fail = ['main', 'main', 'own', 'both'][rnd(4)]; say(`${d.name}: writes fail: ${d.fail}`); }
       await edit(d, p, k);
-      await save(d, p);
+      await save(d, p, !d.fail && rnd(6) === 0);
       if (rnd(3) === 0) await hear(d);
       d.during = false;
       if (!trouble) continue;
@@ -399,7 +406,7 @@ async function trial(kind, seed) {
       for (const [k, n] of Object.entries(r.count)) total[k] = (total[k] || 0) + n;
       if (r.problems.length) { failed.push([i, r]); for (const x of new Set(r.problems.map((p) => p.split(':')[0]))) kinds[x] = (kinds[x] || 0) + 1; }
     }
-    const counts = `${total.kept} notes kept; allowed for: ${total.clock} by the clock rule, ${total.same} in the same words; ${total.again} shown again after being undone; ${total.blind} saves without sight of marks.json; known limit kept out ${total.avoided} times`;
+    const counts = `${total.kept} notes kept; allowed for: ${total.clock} by the clock rule, ${total.same} in the same words; ${total.again} shown again after being undone; ${total.blind} saves without sight of marks.json; ${total.overlap} failed with another on its way; known limit kept out ${total.avoided} times`;
     if (!failed.length) { console.log(`ok   random-failed-saves-${kind}-page (seeds ${from} to ${from + runs - 1}: ${counts})`); continue; }
     bad++;
     console.log(`FAIL random-failed-saves-${kind}-page — ${failed.length} of ${runs} runs: ${JSON.stringify(kinds)} (${counts})`);

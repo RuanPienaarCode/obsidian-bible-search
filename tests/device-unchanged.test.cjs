@@ -348,18 +348,50 @@ test('parts-keep-their-order-while-one-is-edited', async () => {
   }
   t.eq(own(d).nt[V].t, 'mine, typing on', 'each device still has its own part only');
 });
+// A save that fails while a second one, which left before that was known, does not.
+async function overlap(d, p, between = () => {}) {
+  const { process } = d.vault;
+  let failed = false;
+  d.vault.process = async (f, fn) => { if (!failed) { failed = true; throw new Error('disk full'); } return process(f, fn); };
+  const first = failure(p.save());
+  between();
+  const second = failure(p.save());
+  t.eq([await first, await second], ['disk full', null], 'the first fails, the second does not');
+  d.vault.process = process;
+}
 test('words-stay-when-two-saves-overlap-and-the-first-fails', async () => {
-  for (const [what, text] of [['changed', 'new words'], ['deleted', '']]) {
-    const d = await device(A, marks()), p = await openPage(d, clock), { process } = d.vault;
-    await write(p, () => p.note(V, 'old words'));
-    p.note(V, text);
-    let failed = false;
-    d.vault.process = async (f, fn) => { if (!failed) { failed = true; throw new Error('disk full'); } return process(f, fn); };
-    // The second leaves before the first has failed, and says of no note that it changed.
-    const first = failure(p.save()), second = p.save();
-    t.eq([await first, await second], ['disk full', undefined], 'the first fails, the second does not');
-    t.eq([p.text(V), texts(d.marks())[V]], [text || null, text || undefined], what);
+  const start = async () => { const d = await device(A, marks()), p = await openPage(d, clock); await write(p, () => p.note(V, 'old words')); return [d, p]; };
+  const both = (d, p, text, what) => t.eq([p.text(V), texts(d.marks())[V] || null], [text || null, text || null], what);
+  for (const text of ['new words', '']) {
+    // And what the reader does next is done to these words, not to the old ones.
+    for (const next of ['newer', '', 'old words']) {
+      const [d, p] = await start();
+      p.note(V, text); await overlap(d, p);
+      both(d, p, text, 'the second save has them');
+      await write(p, () => p.note(V, next));
+      both(d, p, next, `then ${JSON.stringify(next)}`);
+      await write(p, () => p.note(V, 'the last'));
+      both(d, p, 'the last', 'and after that');
+    }
   }
+  // The second save has a change to the same note of its own.
+  for (const text of ['newer', '', 'old words']) {
+    const [d, p] = await start();
+    p.note(V, 'new words'); await overlap(d, p, () => p.note(V, text));
+    both(d, p, text, 'the last words count: ' + JSON.stringify(text));
+  }
+  // The other device's part is deleted: what is left is what this page last sent.
+  const [d, p] = await start();
+  d.vault._external(ownPath(B), file({ nt: { [V]: { t: 'theirs', m: 900 } }, saw: { [V]: {} } }));
+  await write(p, () => p.note(X, 'another'));
+  t.eq(p.text(V), 'old words' + JOIN + 'theirs', 'both');
+  p.note(V, 'old words'); await overlap(d, p);
+  both(d, p, 'old words', 'only its own part');
+});
+test('note-with-the-same-part-twice-hides-no-other', async () => {
+  const from = (t, m) => file({ nt: { [V]: { t, m } }, saw: { [V]: {} } });
+  const d = await device(A, marks({ nt: { [V]: { t: 'x' + JOIN + 'x', m: 5 } } }), { [ownPath(A)]: from('x', 800), [ownPath(B)]: from('theirs', 900) });
+  for (const when of ['at once', 'and again']) t.eq((await openPage(d, clock)).text(V), 'theirs' + JOIN + 'x', when);
 });
 test('notice-once-per-failure-and-again-after-recovery', async () => {
   const d = await device(A, START), p = await openPage(d, clock), { process } = d.vault;

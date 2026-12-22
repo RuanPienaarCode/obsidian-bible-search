@@ -962,7 +962,7 @@ function settleNote(said, main) {
 	}
 	// The newest first. The very same parts stay as they are: a reader may be typing in one.
 	const parts = [...new Set(notes.flatMap((n) => noteParts(n.text)))], had = main && main.text ? noteParts(main.text) : [];
-	const text = (had.length === parts.length && had.every((t) => parts.includes(t)) ? had : parts).join(NOTE_JOIN), m = Math.min(TIME_MAX, notes[0].m + (text === notes[0].text ? 0 : 1));
+	const text = (had.length === parts.length && parts.every((t) => had.includes(t)) ? had : parts).join(NOTE_JOIN), m = Math.min(TIME_MAX, notes[0].m + (text === notes[0].text ? 0 : 1));
 	if (written && main.m >= m && !(main.m === m && main.text === text)) return null;
 	return { text, m, saw: { ...sawTimes(known), ...(shown > read ? { main: shown } : {}) } };
 }
@@ -1129,16 +1129,6 @@ function carriedMarks(mine, base, view, held) {
 		const x = nt.get(k), old = asObject(was).t;
 		if (((x && x.text) || "") !== (typeof old === "string" ? old : "")) from[k] = was;   // else put back as it was
 	}
-	/* A save that left while an earlier one was under way names no note that one carried. If
-	 * that one failed, the change is known only by comparing, as for the other marks. */
-	const [given, sent] = held.length > 1 ? held.map((m) => markEntries("nt", m)) : [];
-	for (const [k, x] of given ? nt : []) {
-		if (hasOwn(asObject(asObject(base).nt), k)) continue;
-		const g = given.get(k) || { m: NOTHING }, text = (a) => (a && a.text) || "";
-		if (text(x) === text(g) || (sent.get(k) && text(x) === text(sent.get(k))) || (x.text ? x.m <= g.m : x.m < g.m)) continue;
-		if (held.slice(2).some((m) => text(x) === text(markEntries("nt", m).get(k)) && x.text)) continue;   // what the page started with
-		from[k] = g.text ? { t: g.text, m: g.m } : null;
-	}
 	for (const kind of MARK_KINDS) {
 		const known = held.map((m) => markEntries(kind, m)), have = markEntries(kind, view), carried = new Set();
 		const times = gaps.changed[kind] = {};
@@ -1155,6 +1145,21 @@ function carriedMarks(mine, base, view, held) {
 		edits.changed[kind] = pick(asObject(mine.changed)[kind]);
 	}
 	return { edits, from, gaps };
+}
+
+/* The notes a current page's save changed, with what they were before: base.nt, put right
+ * after a save that failed. The page starts a new list when a save leaves, and takes the
+ * old one back when it hears that the save failed. A save that left in between does not
+ * name those notes, and the one after it still does, though they were saved by then.
+ *   pane.unsaved  what the notes of failed saves were before, until a save succeeds
+ *   pane.stale    the notes a save in between has saved: what it sent is what they were */
+function changedNotes(nt, pane, late) {
+	const out = { ...asObject(nt) }, sent = markEntries("nt", pane.marks);
+	for (const k of late ? pane.stale || [] : []) {
+		const x = sent.get(k);
+		if (hasOwn(out, k)) out[k] = x && x.text ? { t: x.text, m: x.m } : null;
+	}
+	return { ...out, ...asObject(pane.unsaved) };
 }
 
 /* A page from before marks were dated sends its whole copy with no times. Comparing
@@ -1331,40 +1336,56 @@ class MarksFiles {
 	 * one. `pane` is what is known of the page: `given`, the marks it was last given,
 	 * `marks`, those it held when it opened or at its last save, and an older page's seed. */
 	save(mine, base, pane) {
+		const turn = pane.asked = (pane.asked || 0) + 1;
 		return this.inTurn(async () => {
-			const held = [pane.given, pane.marks];
-			if (!base) {
-				// Which marks its reader changed: those that differ from what it held.
-				const dated = pane.marks ? dateMarks(mine, pane.marks, Date.now()) : { marks: mine, from: Object.fromEntries(Object.keys(asObject(mine.nt)).map((k) => [k, null])) };
-				mine = dated.marks;
-				base = { nt: dated.from, seed: pane.seed };
+			if (!base) return this.saveNow(mine, null, pane);
+			// Sent after the page heard of the last failure.
+			const late = turn > (pane.heard || 0), nt = changedNotes(base.nt, pane, late);
+			if (late) pane.stale = null;
+			let text;
+			try { text = await this.saveNow(mine, { ...base, nt }, pane); } catch (e) {
+				Object.assign(pane, { unsaved: nt, heard: pane.asked });
+				throw e;
 			}
-			let main, broken = null;
-			try { main = await this.readMain(); } catch (e) {
-				// Damaged since the page read it. What changed can still be told from then.
-				if (this.lastMain === undefined) throw e;
-				broken = e;
-				main = this.lastMain;
-			}
-			// What the save is made from: marks.json, or what it last held if it has gone since.
-			const known = () => (main === null && this.lastMain !== undefined ? this.lastMain : main);
-			if (known() === null && !this.deviceFiles().length) this.first = true;
-			let { text, before } = await this.saveOwn(known(), mine, base, held);
-			pane.marks = mine;
-			try {
-				if (broken) throw broken;
-				for (let tries = 1; text !== main && !(await this.writeMain(main, text)); tries++) {
-					// A sync came in between: the save is made again, from what is there now.
-					if (tries === 5) { text = await this.refresh(); break; }
-					main = await this.readMain();
-					text = (await this.saveOwn(known(), mine, base, held, before)).text;
-				}
-				this.told = false;
-			} catch (e) { this.behind(e); }
-			if (known() !== null) this.lastMain = text;   // else marks.json was not read yet
-			pane.given = parseMarks(text);
+			if (!late && pane.unsaved) pane.stale = Object.keys(pane.unsaved);
+			pane.unsaved = null;
 			return text;
 		});
+	}
+
+	async saveNow(mine, base, pane) {
+		const held = [pane.given, pane.marks];
+		if (!base) {
+			// Which marks its reader changed: those that differ from what it held.
+			const dated = pane.marks ? dateMarks(mine, pane.marks, Date.now()) : { marks: mine, from: Object.fromEntries(Object.keys(asObject(mine.nt)).map((k) => [k, null])) };
+			mine = dated.marks;
+			base = { nt: dated.from, seed: pane.seed };
+		}
+		let main, broken = null;
+		try { main = await this.readMain(); } catch (e) {
+			// Damaged since the page read it. What changed can still be told from then.
+			if (this.lastMain === undefined) throw e;
+			broken = e;
+			main = this.lastMain;
+		}
+		// What the save is made from: marks.json, or what it last held if it has gone since.
+		const known = () => (main === null && this.lastMain !== undefined ? this.lastMain : main);
+		if (known() === null && !this.deviceFiles().length) this.first = true;
+		let { text, before } = await this.saveOwn(known(), mine, base, held);
+		pane.marks = mine;
+		try {
+			if (broken) throw broken;
+			for (let tries = 1; text !== main && !(await this.writeMain(main, text)); tries++) {
+				// A sync came in between: the save is made again, from what is there now.
+				if (tries === 5) { text = await this.refresh(); break; }
+				main = await this.readMain();
+				text = (await this.saveOwn(known(), mine, base, held, before)).text;
+			}
+			this.told = false;
+		} catch (e) { this.behind(e); }
+		if (known() !== null) this.lastMain = text;   // else marks.json was not read yet
+		pane.given = parseMarks(text);
+		return text;
 	}
 
 	/* The device file's part of a save. Returns the `text` marks.json must hold, and what the
