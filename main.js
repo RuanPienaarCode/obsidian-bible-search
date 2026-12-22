@@ -1139,7 +1139,7 @@ class MarksFiles {
 		this.app = app;
 		this.name = null;
 		this.read = new Map();        // path → { mtime, size, marks }, marks null when unreadable
-		this.lastMain = undefined;    // marks.json when it could last be read
+		this.lastMain = undefined;    // marks.json when it could last be read, for when it is damaged or gone
 		this.busy = Promise.resolve();
 		this.told = false;            // that marks.json is behind
 	}
@@ -1228,6 +1228,7 @@ class MarksFiles {
 			}
 			if (!written && tries < 5) continue;
 			if (main !== null) this.lastMain = text;
+			else if (text === null) this.lastMain = undefined;   // no marks at all: a new start
 			return text;
 		}
 	}
@@ -1260,7 +1261,9 @@ class MarksFiles {
 				broken = e;
 				main = this.lastMain;
 			}
-			let { text, before } = await this.saveOwn(main, mine, base);
+			// What the save is made from: marks.json, or what it last held if it has gone since.
+			const known = () => (main === null && this.lastMain !== undefined ? this.lastMain : main);
+			let { text, before } = await this.saveOwn(known(), mine, base);
 			if (kept) pane.marks = kept;
 			try {
 				if (broken) throw broken;
@@ -1268,7 +1271,7 @@ class MarksFiles {
 					// A sync came in between: the save is made again, from what is there now.
 					if (tries === 5) { text = await this.refresh(); break; }
 					main = await this.readMain();
-					text = (await this.saveOwn(main, mine, base, before)).text;
+					text = (await this.saveOwn(known(), mine, base, before)).text;
 				}
 				this.told = false;
 			} catch (e) { this.behind(e); }
