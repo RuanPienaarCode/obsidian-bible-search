@@ -2,10 +2,8 @@
 /* Guard: devices on different versions share one vault, and going back loses nothing.
 
    The older versions are the real main.js files, read out of this repository's history:
-     1.2.0   the release tag
-     1.2.1   commit 1ef0525. That number was never released: it stands for the version
-             just before the device files. 1.3.0 ships that commit with new pins and a
-             version number, and nothing else changed
+     1.2.0   its release tag
+     1.3.0   its release tag: the version just before the device files
    Without that history the test FAILS: see older() in helpers/marks.cjs. */
 const H = require('./helpers/harness.cjs');
 const D = require('./helpers/device.cjs');
@@ -17,8 +15,8 @@ const mod = M.plugin();
 const t = H.counter();
 const cases = [];
 const test = (name, fn) => cases.push([name, () => fn()]);
-let v120, v121;
-try { v120 = M.older('1.2.0'); v121 = M.older('1ef0525'); } catch (e) { console.error(e.message); process.exit(1); }
+let v120, v130;
+try { v120 = M.older('1.2.0'); v130 = M.older('1.3.0'); } catch (e) { console.error(e.message); process.exit(1); }
 
 const V = '43003016', W = '1001001', X = '45008028', Y = '66022021', OLD = '19023001';
 const [A, B] = ['aaaaaaaaaa', 'bbbbbbbbbb'];
@@ -41,10 +39,10 @@ async function write120(d, fn) {
 const files = (d) => Object.fromEntries([...d.vault._store].filter(([p]) => p !== MAIN));
 const see = async (d) => { const p = await openPage(d, clock); return [Object.fromEntries(Object.keys(p.marks.nt).map((k) => [k, p.text(k)])), p.marks.hl]; };
 
-test('1.2.1-edit-and-delete-count', async () => {
+test('1.3.0-edit-and-delete-count', async () => {
   const a = await device(mod, START, {}, A), p = await openPage(a, clock);
   await write(p, () => { p.note(V, 'one'); p.note(W, 'two'); p.note(X, 'three'); p.highlight(V, 's1'); p.highlight(W, 's1'); });
-  const c = await device(v121, a.text()), q = await openPage(c, clock);
+  const c = await device(v130, a.text()), q = await openPage(c, clock);
   t.eq([q.text(V), q.text(W)], ['one', 'two'], 'it reads marks.json');
   await write(q, () => { q.note(V, 'one, edited'); q.note(W, ''); q.highlight(V, 's2'); q.highlight(W, null); q.note(Y, 'new there'); });
   a.sync(c.text());
@@ -79,7 +77,7 @@ test('1.2.0-opens-and-edits-main-file', async () => {
   const [notes, hl] = await see(await device(mod, c.text(), files(a), A));
   t.eq([notes[W], hl[V], notes[OLD]], ['two', 's1', undefined], 'only marks from before the device files can be removed there');
 });
-test('go-back-to-1.2.1-shows-everything', async () => {
+test('go-back-to-1.3.0-shows-everything', async () => {
   const a = await device(mod, START, {}, A), p = await openPage(a, clock);
   await write(p, () => { p.note(V, 'phone'); p.note(W, 'gone'); p.highlight(V, 's1'); });
   await write(p, () => p.note(W, ''));
@@ -88,14 +86,14 @@ test('go-back-to-1.2.1-shows-everything', async () => {
   b.vault._external(FOLDER + A + '.json', a.vault._store.get(FOLDER + A + '.json'));
   const shown = await see(b);
   t.ok(/computer[^]*phone/.test(shown[0][V]) && shown[0][W] === undefined, 'both devices’ marks are there first');
-  const back = await device(v121, b.text(), files(b));
+  const back = await device(v130, b.text(), files(b));
   t.eq(await see(back), shown, 'and all of it with the older plugin');
   t.eq(back.writes(), 0, 'which only has to read');
 });
 test('update-again-after-going-back', async () => {
   const a = await device(mod, START, {}, A), p = await openPage(a, clock);
   await write(p, () => { p.note(V, 'one'); p.note(W, 'two'); p.note(X, 'three'); p.highlight(V, 's1'); p.highlight(X, 's1'); });
-  const back = await device(v121, a.text(), files(a)), q = await openPage(back, clock);
+  const back = await device(v130, a.text(), files(a)), q = await openPage(back, clock);
   await write(q, () => { q.note(V, 'one, edited after going back'); q.note(W, ''); q.highlight(V, null); q.highlight(Y, 's2'); });
   const again = await device(mod, back.text(), files(back), A), r = await openPage(again, clock);
   const want = [{ [V]: 'one, edited after going back', [X]: 'three', [OLD]: 'from before' }, { [X]: 's1', [Y]: 's2', [OLD]: 's1' }];
