@@ -269,5 +269,32 @@ test('rebuild-and-translation-removal-leave-marks-folder', async () => {
   t.ok(!vault._store.has('Bible/search-data/bd-BSB.json'), 'and one is gone');
   t.eq(kept(), before, 'the marks and the device files are as they were');
 });
+test('same-words-on-two-devices-are-shown-once', async () => {
+  const theirs = own({ nt: { [V]: { t: 'grace', m: 100 } }, saw: { [V]: {} } }), mine = own({ nt: { [V]: { t: 'grace', m: 90 } }, saw: { [V]: {} } });
+  const d = await device(A, START, { [FOLDER + A + '.json']: mine, [FOLDER + B + '.json']: theirs }), p = await openPage(d);
+  t.eq(p.text(V), 'grace', 'not joined to itself');
+});
+test('page-from-before-deletes-a-joined-note', async () => {
+  // A page made before pages said what they started from sends its whole copy, no times.
+  const mine = own({ nt: { [V]: { t: 'computer', m: 90 } }, saw: { [V]: {} } });
+  const d = await device(A, START, { [FOLDER + A + '.json']: mine, [FOLDER + B + '.json']: phoneNote });
+  const win = { normalizeMarks: ({ v, sets, hl, bm, nt }) => ({ v, sets, hl, bm, nt }) };
+  d.open({ contentWindow: win, contentDocument: { addEventListener() {} } });
+  const shown = win.normalizeMarks(JSON.parse(await win.bibleSearchLoadMarks()));
+  t.eq(shown.nt[V].t, 'phone' + JOIN + 'computer', 'it shows both');
+  delete shown.nt[V];
+  await win.bibleSearchSaveMarks(JSON.stringify(shown));
+  t.eq([(await openPage(d)).text(V), d.marks().nt[V]], [null, undefined], 'and neither half comes back');
+});
+test('device-file-read-again-only-when-it-changes', async () => {
+  const d = await device(A, START, { [FOLDER + B + '.json']: phoneNote }), real = d.vault.read, read = [];
+  d.vault.read = async (f) => { read.push(f.path); return real(f); };
+  const p = await openPage(d);
+  await write(p, () => p.note(W, 'one'));
+  await openPage(d);
+  t.eq(read.filter((x) => x === FOLDER + B + '.json').length, 1, 'once for three openings and saves');
+  d.vault._external(FOLDER + B + '.json', own({ nt: { [V]: { t: 'phone again', m: 120 } }, saw: { [V]: {} } }));
+  t.eq((await openPage(d)).text(V), 'phone again', 'and again after a sync');
+});
 
 (async () => { const only = process.argv[2]; await H.runCases(cases.filter(([n]) => !only || n.includes(only))); t.done('Each device keeps its own marks file, safely'); })();
