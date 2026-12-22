@@ -149,6 +149,19 @@ test('failed-save-does-not-beat-later-change', async () => {
   await until(() => p.marks().hl[V1] === 's2', 'the later change from the other device stands');
   eq(d.marks().hl[V1], 's2', 'in the file too');
 });
+test('note-saved-by-a-file-change-reports-back', async () => {
+  const d = await device(marks()), p = await pane(d);
+  await p.notes(1);
+  p.type('mine');
+  d.sync(marks({ hl: { [V2]: 's2' } }));   // saves the note before its own delay is up
+  await until(() => d.marks().nt[V1], 'the note is saved');
+  await sleep(900);
+  eq(p.said(), 'Saved', 'and the reader is told');
+  d.vault.process = async () => { throw new Error('disk full'); };
+  p.type('mine, longer');
+  d.sync(marks({ hl: { [V3]: 's2' } }));
+  await until(() => /disk full/.test(p.said()), 'a failure is told too');
+});
 test('local-copy-does-not-beat-late-file', async () => {
   localStorage.setItem('bs-marks', JSON.stringify(marks({ hl: { [V1]: 's2', [V2]: 's1' }, changed: { hl: { [V1]: 9e14 } } })));
   const d = await device(), p = await pane(d);

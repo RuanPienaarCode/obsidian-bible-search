@@ -143,6 +143,13 @@ test('damaged-file-is-never-read-as-empty', async () => {
     t.eq(d.text(), bad, 'and nothing is written');
   }
 });
+test('byte-order-mark-does-not-reach-the-page', async () => {
+  const d = await D.makeDevice(mod, H, '\uFEFF' + JSON.stringify(marks({ hl: { [V]: 's1' } })));
+  const page = await open(d);
+  const back = await page.win.bibleSearchSaveMarks(JSON.stringify(marks({ hl: { [V]: 's1' } })), '{}');
+  t.eq(await failure((async () => JSON.parse(back))()), null, 'what a save returns can be read');
+  t.eq(d.text()[0], '\uFEFF', 'and a file with nothing new to say is left as it was');
+});
 test('file-changes-tell-open-pages', async () => {
   const d = await D.makeDevice(mod, H);
   let told = 0;

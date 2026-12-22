@@ -2881,7 +2881,7 @@ class BibleSearchView extends ItemView {
 			await this.app.vault.create(MARKS_PATH, text);
 		}
 		if (typeof base !== "string") held.marks = mine;
-		return text;
+		return text.replace(/^\uFEFF/, "");   // the page parses it
 	}
 
 	// marks.json changed on disk: another pane saved, or a sync brought it in. A page
