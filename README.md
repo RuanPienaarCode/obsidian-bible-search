@@ -48,7 +48,8 @@ already set up.
 The wizard asks two questions:
 
 - **Where does the search page live?** Default: `Bible Search.html` at the vault root.
-- **Which translations?** KJV and BSB by default, WEB optional. All public domain.
+- **Which translations?** KJV and BSB by default, WEB optional. All public domain
+  (the KJV except in the UK).
 
 A few minutes per translation, then it builds and opens. If you are already set up on
 another device, it adopts the existing page without rebuilding. Run the wizard again at
@@ -70,6 +71,14 @@ wizard, after a warning.
 - `Bible Search: Open search` — or click the book icon in the ribbon
 - `Bible Search: Rebuild search index` — after editing vault content
 - `Bible Search: Run setup wizard` — add translations, move the page
+
+## Syncing highlights and notes
+
+Highlights, bookmarks and the notes you write on verses are kept in one JSON file in your
+vault, `Bible/search-data/marks.json`. [Obsidian Sync](https://help.obsidian.md/sync/settings)
+does not sync that kind of file unless **Sync all other types** is turned on, under
+**Settings → Sync → Selective sync**. Turn it on on each device: the setting does not
+carry over.
 
 ## Opening a passage from elsewhere
 
@@ -133,7 +142,10 @@ by themselves the next time Obsidian starts. Finished files are kept.
 
 ## Translations and licensing
 
-**Offered:** KJV, BSB, WEB — all public domain.
+**Offered:** KJV, BSB, WEB — all public domain (the KJV except in the UK, where Crown letters patent still control printing).
+
+**Dictionary:** Strong's Hebrew and Greek dictionaries, public domain, with the digital
+text from [Open Scriptures](https://github.com/openscriptures/strongs).
 
 **Not offered:** ESV, NLT, AMP and other modern versions. These licence *passage*
 quotation, not whole-Bible storage. If you hold the rights yourself, the in-app guide

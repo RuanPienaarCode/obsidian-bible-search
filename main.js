@@ -282,7 +282,7 @@ const DOWNLOADABLE = [
 	{
 		trans: "KJV", api: "eng_kjv", picked: true,
 		label: "King James Version (KJV)",
-		desc: "Public domain. Becomes the anchor translation — it owns the bare “Ruth 1” chapter stems that cross-references and word studies link to.",
+		desc: "Public domain, except in the UK, where Crown letters patent still control printing. Becomes the anchor translation — it owns the bare “Ruth 1” chapter stems that cross-references and word studies link to.",
 	},
 	{
 		trans: "BSB", api: "BSB", picked: true,
@@ -2358,8 +2358,8 @@ class OnboardingWizard extends Modal {
 		const s = this.surveyVault();
 		c.createEl("p", {
 			text:
-				(this.mode === "connect" ? "Add another Bible?" : "Download Bible text now?") + " These translations are public domain — free to store " +
-				"whole in your vault. The wizard downloads them and builds the search page, no " +
+				(this.mode === "connect" ? "Add another Bible?" : "Download Bible text now?") + " These translations are public domain (the KJV " +
+				"except in the UK, where Crown letters patent still control printing). The wizard downloads them and builds the search page, no " +
 				"other tools needed. Existing files are never overwritten.",
 		});
 		for (const d of DOWNLOADABLE) {
@@ -2615,8 +2615,8 @@ class OnboardingWizard extends Modal {
 				"Easiest: re-run the setup wizard (command palette → \"Bible Search: Run setup wizard\") and let it\n" +
 				"download KJV/BSB/WEB and build the search — no other tools needed. The Node importer\n" +
 				"below does the same from a terminal:\n\n" +
-				"KJV (public domain) is the anchor — it owns the bare `Ruth 1` stems everything links to.\n" +
-				"BSB (public domain since 2023) is the readable modern one. Both are legal to store.\n\n" +
+				"KJV (public domain, except in the UK, where Crown letters patent still control printing) is the anchor — it owns the bare `Ruth 1` stems everything links to.\n" +
+				"BSB (public domain since 2023) is the readable modern one.\n\n" +
 				"```\n" +
 				"# prove the shape with one book first\n" +
 				"node tools/import-bible.js . KJV --api eng_kjv --anchor --book Ruth\n" +
