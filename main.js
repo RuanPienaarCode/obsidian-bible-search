@@ -1438,7 +1438,7 @@ async function readCommentaryIndexMeta(app) {
  * Extras step offers this when a vault has no church-history data of its own.
  * Validates the shape before writing so a stray 404 HTML body can't land as data;
  * returns the number of calendar days written. */
-async function downloadOnThisDayPack(app, stop) {
+async function downloadOnThisDayPack(app, stop, settings, update, check) {
 	const res = await fetchPinned(ONTHISDAY_PACK_URL);
 	const status = res.status ?? 200;
 	if (status >= 400) throw new Error(`On This Day pack not available (HTTP ${status}).`);
@@ -1449,6 +1449,7 @@ async function downloadOnThisDayPack(app, stop) {
 	if (!days.length || !/^\d{2}-\d{2}$/.test(days[0])) {
 		throw new Error("On This Day pack has an unexpected shape — nothing written.");
 	}
+	if (check) await check();
 	checkStop(stop);
 	const packPath = normalizePath(ONTHISDAY_PACK_PATH);
 	await ensureFolder(app, packPath.split("/").slice(0, -1).join("/"));
@@ -1485,7 +1486,7 @@ async function buildChurchHistoryFromVault(app) {
  * Extras step offers it when the vault has no denomination data of its own.
  * Validates the { eras, families, nodes } shape before writing; returns the
  * number of tree nodes written. */
-async function downloadChurchHistoryPack(app, stop) {
+async function downloadChurchHistoryPack(app, stop, settings, update, check) {
 	const res = await fetchPinned(CHURCHHISTORY_PACK_URL);
 	const status = res.status ?? 200;
 	if (status >= 400) throw new Error(`Church History pack not available (HTTP ${status}).`);
@@ -1495,6 +1496,7 @@ async function downloadChurchHistoryPack(app, stop) {
 	if (!chShapeOk(pack)) {
 		throw new Error("Church History pack has an unexpected shape — nothing written.");
 	}
+	if (check) await check();
 	checkStop(stop);
 	const packPath = normalizePath(CHURCHHISTORY_PACK_PATH);
 	await ensureFolder(app, packPath.split("/").slice(0, -1).join("/"));
@@ -1515,7 +1517,7 @@ async function downloadChurchHistoryPack(app, stop) {
  * number of entries written. */
 const lexShapeOk = (p) => Array.isArray(p) && p.length > 1000 &&
 	p.every((r) => Array.isArray(r) && r.length === 8 && /^[GH]\d+$/.test(r[0]));
-async function downloadLexiconPack(app, stop) {
+async function downloadLexiconPack(app, stop, settings, update, check) {
 	const res = await fetchPinned(LEXICON_PACK_URL);
 	const status = res.status ?? 200;
 	if (status >= 400) throw new Error(`Dictionary pack not available (HTTP ${status}).`);
@@ -1525,6 +1527,7 @@ async function downloadLexiconPack(app, stop) {
 	if (!lexShapeOk(pack)) {
 		throw new Error("Dictionary pack has an unexpected shape — nothing written.");
 	}
+	if (check) await check();
 	checkStop(stop);
 	const packPath = normalizePath(LEXICON_PACK_PATH);
 	await ensureFolder(app, packPath.split("/").slice(0, -1).join("/"));
@@ -1588,7 +1591,7 @@ const plateBodyShapeOk = (d) => !!d && (d.mime === "image/webp" || d.mime === "i
 const historyMapShapeOk = (d) => !!d && Array.isArray(d.ch) && Array.isArray(d.otd) &&
 	d.ch.every((r) => hmRowOk(r, 4)) && d.otd.every((r) => hmRowOk(r, 3));
 
-async function downloadMapsPack(app, stop) {
+async function downloadMapsPack(app, stop, settings, update, check) {
 	const fetchJsonPack = async (url, label) => {
 		const res = await fetchPinned(url);
 		const status = res.status ?? 200;
@@ -1606,6 +1609,7 @@ async function downloadMapsPack(app, stop) {
 		if (!f.check(data)) throw new Error(`${f.label} has an unexpected shape — nothing written.`);
 		got.push({ f, data, text });
 	}
+	if (check) await check();
 	checkStop(stop);
 	await ensureFolder(app, normalizePath(DATA_PATH));
 	for (const { f, text } of got) await writeVaultText(app, normalizePath(f.path), text);
@@ -1621,7 +1625,7 @@ async function downloadMapsPack(app, stop) {
  * halfway leaves a vault with some unreferenced files and no plates tab — invisible,
  * and repaired by pressing the button again. Writing the index first would instead
  * leave a shelf of plates that open onto an error. */
-async function downloadPlatesPack(app, stop) {
+async function downloadPlatesPack(app, stop, settings, update, check) {
 	const res = await fetchPinned(PLATES_INDEX_URL);
 	const status = res.status ?? 200;
 	if (status >= 400) throw new Error(`Plates pack not available (HTTP ${status}).`);
@@ -1643,9 +1647,11 @@ async function downloadPlatesPack(app, stop) {
 		try { body = r.json ?? JSON.parse(r.text); }
 		catch { throw new Error(`Plate ${p.i} was not valid JSON — nothing added.`); }
 		if (!plateBodyShapeOk(body)) throw new Error(`Plate ${p.i} has an unexpected shape — nothing added.`);
+		if (check) await check(platePartPath(p.i));
 		checkStop(stop);
 		await writeVaultText(app, normalizePath(platePartPath(p.i)), bodyText(r));
 	}
+	if (check) await check(PLATES_INDEX_PATH);
 	checkStop(stop);
 	await writeVaultText(app, normalizePath(PLATES_INDEX_PATH), bodyText(res));
 	return index.plates.length;
@@ -1812,10 +1818,11 @@ const packRecord = (settings) => settings.packs || (settings.packs = {});
 // "absent" | "current" | "old" (untouched, a newer version is pinned) | "edited" |
 // "unreadable" (still syncing). Reads a file only when the record does not already say it
 // is the pinned version, unless the extra is "old": an update writes all its files, so
-// then `all` of them are read.
+// then `all` of them are read. With `all`, an extra with files missing is not "absent":
+// it is asked just before writing, and those that are there may have been changed.
 async function packState(app, settings, pack, all) {
 	if (pack.key === "prayers") return prayersState(app, settings);
-	if (!pack.needs.every((p) => vaultFileAt(app, normalizePath(p)))) return "absent";
+	if (!all && !pack.needs.every((p) => vaultFileAt(app, normalizePath(p)))) return "absent";
 	const record = packRecord(settings);
 	let old = false, edited = false;
 	for (const { path, rel } of pack.files()) {
@@ -1833,6 +1840,19 @@ async function packState(app, settings, pack, all) {
 	if (old && !edited && !all) return packState(app, settings, pack, true);
 	return edited ? "edited" : old ? "old" : "current";
 }
+// Refuses to go on when a file the extra is about to replace was changed, or cannot be
+// looked at. The error says which: { edited } or { unreadable }. `only` names one file,
+// for an extra that is written file by file.
+async function checkPack(app, settings, pack, only) {
+	const files = () => pack.files().filter((f) => !only || f.path === only);
+	const state = await packState(app, settings, { ...pack, files }, true);
+	if (state !== "edited" && state !== "unreadable") return;
+	const e = new Error(state === "edited"
+		? `The ${pack.name} files were changed, so they were kept.`
+		: `The ${pack.name} files can't be read yet. They may still be syncing, so nothing was changed. Try again in a moment.`);
+	e[state] = true;
+	throw e;
+}
 /* Notes are never "edited" as a whole: an update goes note by note (see
  * downloadPrayersPack). Without a record, the notes count as downloaded only if at
  * least one is still a published one — a reader may keep a Prayers folder of their own. */
@@ -1845,7 +1865,7 @@ async function prayersState(app, settings) {
 	for (const f of notes) {
 		if (!prayerListed("paths", f.path)) continue;
 		let text;
-		try { text = f.path + "\n" + await app.vault.cachedRead(f); } catch (e) { return "current"; }
+		try { text = f.path + "\n" + await app.vault.cachedRead(f); } catch (e) { return "unreadable"; }
 		if (prayerListed("earlier", text)) return "old";
 		if (prayerListed("last", text)) last = true;
 	}
@@ -2500,8 +2520,8 @@ class OnboardingWizard extends Modal {
 		}
 	}
 
-	// `update` is given for an update. The files are looked at again when it is pressed:
-	// if they are not as downloaded, the first press only warns.
+	// `update` is given for an update. Either way, if files that are there are not as
+	// downloaded, the first press only warns.
 	packButton(setting, pack, label, update) {
 		let warned = false;
 		setting.addButton((b) => {
@@ -2509,16 +2529,7 @@ class OnboardingWizard extends Modal {
 			b.setButtonText(label).onClick(async () => {
 				b.setButtonText("Downloading…").setDisabled(true);
 				try {
-					const state = update && !warned && await packState(this.app, this.plugin.settings, pack);
-					if (state === "unreadable") throw new Error(`The ${pack.name} files can't be read yet. They may still be syncing, so nothing was changed. Try again in a moment.`);
-					if (state === "edited") {
-						warned = true;
-						label = "Replace my version";
-						setting.setDesc(`The ${pack.name} files in this vault were changed, or were not made by this plugin. Updating replaces them, and what was changed is lost.`);
-						b.setButtonText(label).setDisabled(false);
-						return;
-					}
-					const n = await this.plugin.installPack(pack, update);
+					const n = await this.plugin.installPack(pack, update, warned);
 					// A layer the reader has switched off stays off when its files are updated.
 					if (!update) this.data.layers[pack.key === "plates" ? "places" : pack.key] = true;
 					new Notice(update
@@ -2526,6 +2537,13 @@ class OnboardingWizard extends Modal {
 						: pack.done(n));
 					this.renderStep(); // re-detect: now shows as present + on
 				} catch (e) {
+					if (e && e.edited) {
+						warned = true;
+						label = "Replace my version";
+						setting.setDesc(`The ${pack.name} files in this vault were changed, or were not made by this plugin. This replaces them, and what was changed is lost.`);
+						b.setButtonText(label).setDisabled(false);
+						return;
+					}
 					this.packFailed(e, b, label);
 				}
 			});
@@ -3835,9 +3853,13 @@ class BibleSearchPlugin extends Plugin {
 		}
 	}
 
-	// Downloads one extra, or its update, and remembers which version it was.
-	async installPack(pack, update) {
-		const n = await pack.dl(this.app, this.setupStop(), this.settings, update);
+	// Downloads one extra, or its update, and remembers which version it was. Files the
+	// reader changed are looked for before the download and again just before writing;
+	// `replace` is the reader's word that they may go.
+	async installPack(pack, update, replace) {
+		const check = replace ? null : (only) => checkPack(this.app, this.settings, pack, only);
+		if (check) await check();
+		const n = await pack.dl(this.app, this.setupStop(), this.settings, update, check);
 		for (const { path, rel } of pack.files()) packRecord(this.settings)[normalizePath(path)] = PINNED_SHA256[rel];
 		this.settings.extrasWaiting = true;
 		this._packStates = null;
@@ -3853,6 +3875,7 @@ class BibleSearchPlugin extends Plugin {
 				const out = {}, before = JSON.stringify(this.settings.packs || {});
 				for (const pack of EXTRA_PACKS) out[pack.key] = await packState(this.app, this.settings, pack);
 				if (JSON.stringify(this.settings.packs || {}) !== before) await this.saveSettings();
+				if (Object.values(out).includes("unreadable")) this._packStates = null;   // look again next time
 				return out;
 			})();
 			this._packStates.catch(() => { this._packStates = null; });
@@ -3894,18 +3917,24 @@ class BibleSearchPlugin extends Plugin {
 			this._packStates = null;   // a file may have been changed since the notice was shown
 			const states = await this.packStates();
 			for (const pack of EXTRA_PACKS) {
-				if (states[pack.key] === "edited") notes.push(`${pack.name} was kept, because its file was changed. The setup wizard can replace it.`);
+				const kept = () => notes.push(`${pack.name} was kept, because its file was changed. The setup wizard can replace it.`);
+				const unread = () => { failed = true; notes.push(`${pack.name} was not updated, because it can’t be read yet. It may still be syncing. Open Bible Search again later to update it.`); };
+				if (states[pack.key] === "edited") kept();
+				if (states[pack.key] === "unreadable") unread();
 				if (states[pack.key] !== "old") continue;
 				say(`Updating ${pack.name}…`);
 				const update = { kept: 0 };
 				try { await this.installPack(pack, update); }
 				catch (e) {
 					if (e && e.stopped) throw e;
+					if (e && e.edited) { kept(); continue; }
+					if (e && e.unreadable) { unread(); continue; }
 					failed = true;
 					notes.push(`${pack.name} could not be updated: ${e && e.message ? e.message : e}`);
 				}
 				if (update.kept) notes.push(`${update.kept} of the prayers were kept, because you changed them.`);
 			}
+			this._packStates = null;
 			checkStop(stop);
 			await buildSearchIndex(this.app, this.settings.htmlPath, say, this.settings.layers, stop, this.settings);
 			await this.saveSettings();
