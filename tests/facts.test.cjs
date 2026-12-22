@@ -84,11 +84,15 @@ test('every church on the map says what the tree says', () => {
 });
 test('every day on the map says what On This Day says', () => {
   if (!map.otd.length) throw new Error('no days on the map');
-  // The map keeps the [[ ]] of a note link; the other pack holds plain text.
-  const plain = (s) => s.replace(/\[\[|\]\]/g, '');
   for (const [date, title, year, , , , blurb] of map.otd) {
     const e = one(days[date].entries.filter((x) => x.title === title && String(x.year) === String(year)), date + ' ' + title);
-    same(plain(blurb), plain(e.blurb), date + ' ' + title);
+    same(blurb, e.blurb, date + ' ' + title);
+  }
+});
+test('no history text shows the brackets of a note link', () => {
+  for (const f of ['church-history', 'history-map', 'on-this-day']) {
+    const left = vault(`data/${f}.json`).match(/\[\[[^"\[\]{\d-][^\]]*\]\]/g);   // nested lists start with [[" or a number
+    if (left) throw new Error(`${left.length} links in ${f}.json, the first: ${left[0]}`);
   }
 });
 test('the Azusa revival is pinned where it began, and its church where it met', () => {
