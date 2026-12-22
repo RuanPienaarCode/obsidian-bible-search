@@ -165,6 +165,29 @@ test('tapping-next-twice-moves-one-step', async () => {
   t.eq(w.stepIdx, from + 2, 'and Next works again');
 });
 
+test('back-wins-over-a-next-still-checking', async () => {
+  const { p } = setUp();
+  const w = new mod.OnboardingWizard(p.app, p);
+  w.plugin = p; w.renderStep = () => {};
+  const from = w.stepIdx = w.steps().indexOf('locate');
+  const next = w.next();
+  w.stepIdx--;
+  await next;
+  t.eq(w.stepIdx, from - 1, 'the reader stays where Back went');
+});
+
+test('a-stopped-pack-is-not-reported-as-a-failure', async () => {
+  const { p } = setUp();
+  const w = new mod.OnboardingWizard(p.app, p);
+  w.plugin = p; w.renderStep = () => {};
+  const button = { setButtonText() { return button; }, setDisabled() { return button; } };
+  for (const e of [Object.assign(new Error('Setup was stopped.'), { stopped: true }), new Error('offline')]) {
+    notices.length = 0;
+    w.packFailed(e, button, 'Download pack');
+    t.eq(notices.map((n) => n.m), e.stopped ? [] : ['offline'], 'only a real failure is shown');
+  }
+});
+
 test('a-setup-left-alone-finishes', async () => {
   const { vault, p } = setUp();
   await p.resumeSetup();

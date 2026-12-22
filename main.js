@@ -2025,7 +2025,9 @@ class OnboardingWizard extends Modal {
 		if (step === "locate") {
 			const path = normalizePath((this.data.htmlPath || "").trim());
 			if (!path || path === "/") { new Notice("Enter a vault path for the search HTML."); return; }
+			const at = this.stepIdx;
 			const bad = await pagePathProblem(this.app, path);
+			if (this.stepIdx !== at) return;   // Back was pressed meanwhile
 			if (bad) { new Notice(bad, 10000); return; }
 			this.data.htmlPath = path;
 			this.mode = this.detectExisting(path) ? "connect" : "create";
@@ -2297,8 +2299,7 @@ class OnboardingWizard extends Modal {
 							new Notice(`Plates added — ${n} period maps from Shepherd's atlas.`);
 							this.renderStep();
 						} catch (e) {
-							new Notice(e && e.message ? e.message : String(e), 8000);
-							b.setButtonText("Download plates").setDisabled(false);
+							this.packFailed(e, b, "Download plates");
 						}
 					}));
 			}
@@ -2313,12 +2314,17 @@ class OnboardingWizard extends Modal {
 							new Notice(PACKS[L.key].done(n));
 							this.renderStep(); // re-detect: now shows as present + on
 						} catch (e) {
-							new Notice(e && e.message ? e.message : String(e), 8000);
-							b.setButtonText("Download pack").setDisabled(false);
+							this.packFailed(e, b, "Download pack");
 						}
 					}));
 			}
 		}
+	}
+
+	// A stopped download (see checkStop) is not a failure to tell the reader about.
+	packFailed(e, button, label) {
+		if (!(e && e.stopped)) new Notice(e && e.message ? e.message : String(e), 8000);
+		button.setButtonText(label).setDisabled(false);
 	}
 
 	render_prefs(c) {
