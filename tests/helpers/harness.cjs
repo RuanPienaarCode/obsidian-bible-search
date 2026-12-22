@@ -86,16 +86,65 @@ function stubObsidian(extra = {}) {
 /* ------------------------------ fake vault ------------------------------- */
 /* Implements the vault surface plugin code reaches for. Folder membership is
    rebuilt on every mutation so getFolderByPath().children is always right —
-   tests that create files and then walk a folder depend on that. */
+   tests that create files and then walk a folder depend on that.
+
+   Three behaviours are copied from Obsidian because plugin faults have hidden
+   behind a stand-in that lacked them:
+     · process() reads first, and when the callback returns the same text it writes
+       nothing and fires no "modify";
+     · modify() writes without reading;
+     · create() refuses a path that exists on disk, even one the vault has not
+       listed yet.
+   Test controls: _unreadable (paths whose read fails), _hideFromIndex(path) (on
+   disk, not listed), _external(path, text) (a sync service writing the file),
+   _writes (every path written, in order). */
 function makeVault(files = {}) {
   const store = new Map(Object.entries(files));
   const nodes = new Map();   // path -> TFile | TFolder
+  const unreadable = new Set();
+  const unlisted = new Set();
+  const handlers = [];
+  const writes = [];
+  const stats = new Map();
+  let tick = 1;
+
+  const fire = (name, f) => { for (const h of handlers.slice()) if (h.name === name) h.fn(f); };
+  const readText = p => {
+    if (unreadable.has(p)) throw new Error('EIO: read ' + p);
+    if (!store.has(p)) throw new Error('ENOENT: ' + p);
+    return store.get(p);
+  };
+  // What reaches disk, then what the vault tells its listeners about it.
+  const put = (p, content) => {
+    const known = nodes.get(p);
+    store.set(p, content);
+    unreadable.delete(p);
+    stats.set(p, { mtime: ++tick, size: content.length === undefined ? content.byteLength : content.length });
+    if (known instanceof TFile) { known.stat = stats.get(p); fire('modify', known); return; }
+    unlisted.delete(p);
+    rebuild();
+    fire('create', nodes.get(p));
+  };
 
   const vault = {
-    async cachedRead(f) { return store.get(f.path); },
-    async read(f) { return store.get(f.path); },
-    async modify(f, content) { store.set(f.path, content); },
-    async create(p, content) { store.set(p, content); rebuild(); return nodes.get(p); },
+    async cachedRead(f) { return readText(f.path); },
+    async read(f) { return readText(f.path); },
+    async readBinary(f) { return new TextEncoder().encode(readText(f.path)).buffer; },
+    async modify(f, content) { writes.push(f.path); put(f.path, content); },
+    async process(f, fn) {
+      const before = readText(f.path);
+      const after = fn(before);
+      if (after === before) return after;
+      writes.push(f.path);
+      put(f.path, after);
+      return after;
+    },
+    async create(p, content) {
+      if (store.has(p)) throw new Error('File already exists.');
+      writes.push(p);
+      put(p, content);
+      return nodes.get(p);
+    },
     async createFolder(p) { store.set(p + '/.folder', ''); rebuild(); },
     async modifyBinary(f, data) { store.set(f.path, data); },
     async createBinary(p, data) { store.set(p, data); rebuild(); },
@@ -108,8 +157,19 @@ function makeVault(files = {}) {
     getFileByPath(p) { const n = nodes.get(p); return n instanceof TFile ? n : null; },
     getFolderByPath(p) { const n = nodes.get(p); return n instanceof TFolder ? n : null; },
     getRoot() { return nodes.get('') || null; },
-    on: () => ({}),
+    getFiles() { return [...nodes.values()].filter(n => n instanceof TFile); },
+    getMarkdownFiles() { return vault.getFiles().filter(f => f.extension === 'md'); },
+    on(name, fn) { const h = { name, fn }; handlers.push(h); return h; },
+    adapter: {
+      async exists(p) { return store.has(p); },
+      async read(p) { return readText(p); },
+      async write(p, content) { writes.push(p); put(p, content); },
+    },
     _store: store,
+    _writes: writes,
+    _unreadable: unreadable,
+    _hideFromIndex(p) { unlisted.add(p); rebuild(); },
+    _external(p, content) { put(p, content); },
   };
 
   function rebuild() {
@@ -140,7 +200,10 @@ function makeVault(files = {}) {
       const dir = p.split('/').slice(0, -1).join('/');
       const parent = ensureFolder(dir);
       if (p.endsWith('/.folder')) continue;   // folder marker, not a real file
+      if (unlisted.has(p)) continue;
       const f = new TFile(p, vault);
+      if (!stats.has(p)) stats.set(p, { mtime: tick, size: store.get(p).length });
+      f.stat = stats.get(p);
       nodes.set(p, f);
       parent.children.push(f);
     }
@@ -164,4 +227,15 @@ function counter() {
   };
 }
 
-module.exports = { stubObsidian, makeVault, counter, TFile, TFolder };
+/* Runs every named case, so one failure does not hide the rest, and exits 1 if any
+   failed. */
+async function runCases(cases) {
+  let bad = 0;
+  for (const [name, fn] of cases) {
+    try { await fn(); console.log('ok   ' + name); }
+    catch (e) { bad++; console.log('FAIL ' + name + ' — ' + String(e && e.message || e).split('\n').slice(0, 6).join(' ')); }
+  }
+  if (bad) { console.log(`${bad} of ${cases.length} failed`); process.exit(1); }
+}
+
+module.exports = { runCases, stubObsidian, makeVault, counter, TFile, TFolder };

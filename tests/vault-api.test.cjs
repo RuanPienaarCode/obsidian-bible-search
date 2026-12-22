@@ -22,10 +22,6 @@ const t = H.counter();
     const real = vault[m] && vault[m].bind(vault);
     if (real) vault[m] = async (...a) => { log.push([m, a[0] && a[0].path || a[0]]); return real(...a); };
   }
-  if (!vault.process) {
-    vault.process = async (f, fn) => { log.push(['process', f.path]); const next = fn(await vault.read(f)); await vault.modify(f, next); return next; };
-    const rawModify = vault.modify; vault.modify = async (f, c) => rawModify(f, c);
-  }
   const app = { vault };
 
   t.eq(await T.readVaultText(app, 'Bible/on-this-day.json') !== null, true, 'readVaultText reads a listed file');
