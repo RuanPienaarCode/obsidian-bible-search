@@ -56,7 +56,7 @@ const deviceOfPath = (path) => {
      rl, rw       the shaded landscape: the Land, and the Bible world
      rd           Roman roads
      rm           kingdoms and borders, era by era
-     me, mi       the little models: what each one is, and their pictures
+     me, mi       the little models: what each one is, and the pictures that older pages show
      il-<0–65>    Hebrew/Greek word-by-word tagged text, per book
      cm-<0–65>    chapter commentary, per book
      cmx          the searchable index over all of that commentary
@@ -524,7 +524,8 @@ const MAP_PACK_FILES = [
 	{ url: `${RAW}/data/rw.json`, path: `${DATA_PATH}/rw.json`, label: "Wide landscape pack", check: (d) => landscapeShapeOk(d) },
 	{ url: `${RAW}/data/rd.json`, path: `${DATA_PATH}/rd.json`, label: "Roads pack", check: (d) => roadsShapeOk(d) },
 	{ url: `${RAW}/data/rm.json`, path: `${DATA_PATH}/rm.json`, label: "Borders pack", check: (d) => bordersShapeOk(d) },
-	// The pictures before the list that points into them.
+	// The pictures before the list that points into them. The page now draws its own; these stay for a
+	// device on an older version, which shows them and calls Maps outdated without them.
 	{ url: `${RAW}/data/mi.json`, path: `${DATA_PATH}/mi.json`, label: "Model pictures pack", check: (d) => modelPicturesShapeOk(d) },
 	{ url: `${RAW}/data/me.json`, path: `${DATA_PATH}/me.json`, label: "Models pack", check: (d) => modelsShapeOk(d) },
 ];
@@ -2353,7 +2354,7 @@ async function downloadPrayersPack(app, stop, settings, update) {
 	}
 	if (settings) {
 		settings.prayerNotes = known;
-		packRecord(settings)[PRAYERS_REL] = PINNED_SHA256[PRAYERS_REL];
+		recordPack(settings, PRAYERS_REL, PINNED_SHA256[PRAYERS_REL]);
 	}
 	return written;
 }
@@ -2364,6 +2365,9 @@ async function downloadPrayersPack(app, stop, settings, update) {
  * which version that was: vault path → the pin it had. So a file on disk is one of
  *   the pinned file        its hash is the pin: nothing to do
  *   an earlier version     its hash is the recorded one: safe to replace
+ *   a later version        its hash is the recorded one, and `settings.packTags` says it
+ *                          came with a later tag than ours: another device, whose plugin
+ *                          is newer, brought it. Left alone
  *   anything else          the reader changed it, or another tool made it: replaced
  *                          only after saying so
  * Extras downloaded before there was a record are known by this list: every version
@@ -2448,41 +2452,61 @@ const EXTRA_PACKS = [
 		dl: downloadPrayersPack, done: (n) => `Prayers added — ${n} notes in Prayers/.` },
 ];
 const packRecord = (settings) => settings.packs || (settings.packs = {});
+// path → { pin, tag }: the vault version the file with that pin came with. Older plugins
+// write `packs` without it, so a tag counts only beside the pin it was written for.
+const packTags = (settings) => settings.packTags || (settings.packTags = {});
+const isLater = (settings, at, pin) => {
+	const t = packTags(settings)[at];
+	return !!t && t.pin === pin && isOlderTag(VAULT_TAG, t.tag);
+};
+// The vault has, or is about to be synced, a later version's file that is not ours.
+const laterRecord = (settings, at, pin) => {
+	const recorded = packRecord(settings)[at];
+	return !!recorded && recorded !== pin && isLater(settings, at, recorded);
+};
+function recordPack(settings, at, pin) {
+	packRecord(settings)[at] = pin;
+	if (!isLater(settings, at, pin)) packTags(settings)[at] = { pin, tag: VAULT_TAG };
+}
 
-// "absent" | "current" | "old" (untouched, a newer version is pinned) | "edited" |
+// "absent" | "current" | "old" (untouched, a newer version is pinned) | "newer" (one of its
+// files came with a later version than ours, so all of it stays) | "edited" |
 // "unreadable" (still syncing). Reads a file only when the record does not already say it
 // is the pinned version, unless the extra is "old": an update writes all its files, so
 // then `all` of them are read. With `all`, an extra with files missing is not "absent":
 // it is asked just before writing, and those that are there may have been changed.
 async function packState(app, settings, pack, all) {
-	if (pack.key === "prayers") return prayersState(app, settings);
+	if (pack.key === "prayers") return prayersState(app, settings, all);
 	if (!all && !pack.needs.every((p) => vaultFileAt(app, normalizePath(p)))) return "absent";
 	const record = packRecord(settings);
 	let old = false, edited = false;
 	for (const { path, rel } of pack.files()) {
 		const pin = PINNED_SHA256[rel], at = normalizePath(path);
+		if (laterRecord(settings, at, pin)) return "newer";   // also while its file is still to come
 		const file = vaultFileAt(app, at);
 		if (!file) { old = true; continue; }        // a file the extra has gained since
 		if (record[at] === pin && !all) continue;
 		let hash;
 		try { hash = await sha256Hex(new Uint8Array(await app.vault.readBinary(file))); }
 		catch (e) { return "unreadable"; }           // ask again next time
-		if (hash === pin) record[at] = pin;
+		if (hash === pin) recordPack(settings, at, pin);
+		else if (isLater(settings, at, hash)) return "newer";
 		else if (hash === record[at] || (PUBLISHED_BEFORE_RECORDS[rel] || "").split(" ").includes(hash.slice(0, 16))) old = true;
 		else edited = true;
 	}
 	if (old && !edited && !all) return packState(app, settings, pack, true);
 	return edited ? "edited" : old ? "old" : "current";
 }
-// Refuses to go on when a file the extra is about to replace was changed, or cannot be
-// looked at. The error says which: { edited } or { unreadable }. `only` names one file,
-// for an extra that is written file by file.
+// Refuses to go on when a file the extra is about to replace was changed, came with a later
+// version, or cannot be looked at. The error says which: { edited }, { newer } or
+// { unreadable }. `only` names one file, for an extra that is written file by file.
 async function checkPack(app, settings, pack, only) {
 	const files = () => pack.files().filter((f) => !only || f.path === only);
 	const state = await packState(app, settings, { ...pack, files }, true);
-	if (state !== "edited" && state !== "unreadable") return;
+	if (state !== "edited" && state !== "unreadable" && state !== "newer") return;
 	const e = new Error(state === "edited"
 		? `The ${pack.name} files were changed, so they were kept.`
+		: state === "newer" ? `${pack.name} was kept, because it comes from a newer version of Bible Search. Update the plugin on this device.`
 		: `The ${pack.name} files can't be read yet. They may still be syncing, so nothing was changed. Try again in a moment.`);
 	e[state] = true;
 	throw e;
@@ -2490,9 +2514,11 @@ async function checkPack(app, settings, pack, only) {
 /* Notes are never "edited" as a whole: an update goes note by note (see
  * downloadPrayersPack). Without a record, the notes count as downloaded only if at
  * least one is still a published one — a reader may keep a Prayers folder of their own. */
-async function prayersState(app, settings) {
+async function prayersState(app, settings, all) {
 	const record = packRecord(settings), pin = PINNED_SHA256[PRAYERS_REL];
 	const notes = app.vault.getMarkdownFiles().filter((f) => f.path.startsWith(PRAYERS_FOLDER + "/"));
+	if (!notes.length && !all) return "absent";
+	if (laterRecord(settings, PRAYERS_REL, pin)) return "newer";    // also while the notes are still to come
 	if (!notes.length) return "absent";
 	if (record[PRAYERS_REL]) return record[PRAYERS_REL] === pin ? "current" : "old";
 	let last = false;
@@ -4462,14 +4488,26 @@ class BibleSearchPlugin extends Plugin {
 		}
 	}
 
+	/* Another device may have written its settings since this one read them. What they say about
+	 * extras of a later version is taken over, or this device's next save would lose it. */
+	async readLaterRecords() {
+		let saved;
+		try { saved = await this.loadData(); } catch (e) { return; }      // half synced: ask again next time
+		for (const [at, t] of Object.entries((saved && saved.packTags) || {})) {
+			if (!t || !t.pin || !isOlderTag(VAULT_TAG, t.tag) || (saved.packs || {})[at] !== t.pin) continue;
+			packRecord(this.settings)[at] = t.pin;
+			packTags(this.settings)[at] = t;
+			if (at === PRAYERS_REL) this.settings.prayerNotes = { ...this.settings.prayerNotes, ...saved.prayerNotes };
+		}
+	}
 	// Downloads one extra, or its update, and remembers which version it was. Files the
 	// reader changed are looked for before the download and again just before writing;
 	// `replace` is the reader's word that they may go.
 	async installPack(pack, update, replace) {
-		const check = replace ? null : (only) => checkPack(this.app, this.settings, pack, only);
+		const check = replace ? null : async (only) => { await this.readLaterRecords(); await checkPack(this.app, this.settings, pack, only); };
 		if (check) await check();
 		const n = await pack.dl(this.app, this.setupStop(), this.settings, update, check);
-		for (const { path, rel } of pack.files()) packRecord(this.settings)[normalizePath(path)] = PINNED_SHA256[rel];
+		for (const { path, rel } of pack.files()) recordPack(this.settings, normalizePath(path), PINNED_SHA256[rel]);
 		this.settings.extrasWaiting = true;
 		this._packStates = null;
 		await this.saveSettings();
@@ -4481,9 +4519,10 @@ class BibleSearchPlugin extends Plugin {
 	packStates() {
 		if (!this._packStates) {
 			this._packStates = (async () => {
-				const out = {}, before = JSON.stringify(this.settings.packs || {});
+				await this.readLaterRecords();
+				const out = {}, before = JSON.stringify([this.settings.packs, this.settings.packTags]);
 				for (const pack of EXTRA_PACKS) out[pack.key] = await packState(this.app, this.settings, pack);
-				if (JSON.stringify(this.settings.packs || {}) !== before) await this.saveSettings();
+				if (JSON.stringify([this.settings.packs, this.settings.packTags]) !== before) await this.saveSettings();
 				if (Object.values(out).includes("unreadable")) this._packStates = null;   // look again next time
 				return out;
 			})();
@@ -4538,6 +4577,7 @@ class BibleSearchPlugin extends Plugin {
 					if (e && e.stopped) throw e;
 					if (e && e.edited) { kept(); continue; }
 					if (e && e.unreadable) { unread(); continue; }
+					if (e && e.newer) { notes.push(e.message); continue; }
 					failed = true;
 					notes.push(`${pack.name} could not be updated: ${e && e.message ? e.message : e}`);
 				}
@@ -4659,6 +4699,7 @@ class BibleSearchPlugin extends Plugin {
 	}
 
 	async saveSettings() {
+		await this.readLaterRecords();
 		await this.saveData(this.settings);
 		await this.writeLayerConfig();
 	}
