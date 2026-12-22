@@ -323,6 +323,44 @@ test('restart-alone-does-not-create-a-small-main-file', async () => {
   await write(r, () => r.note(X, 'the second'));
   t.eq(texts(g.marks()), { [V]: 'the first ever', [X]: 'the second' }, 'a first use makes marks.json');
 });
+test('deleted-note-stays-away-while-its-device-file-is-late', async () => {
+  // C deletes its note without having seen A's. Its marks.json is at A before its file is.
+  const c = await device(C, marks()), p = await openPage(c, clock);
+  await write(p, () => p.note(V, 'from C'));
+  const a = await device(A, marks()), q = await openPage(a, clock);
+  await write(q, () => q.note(V, 'from A'));
+  give(c, a, C);
+  await write(p, () => p.note(V, ''));
+  a.sync(c.text());
+  for (const when of ['at once', 'and when it is combined again', 'and again']) t.eq((await openPage(a, clock)).text(V), 'from A', when);
+  give(c, a, C);
+  t.eq((await openPage(a, clock)).text(V), 'from A', 'and with its file there');
+});
+test('parts-keep-their-order-while-one-is-edited', async () => {
+  // The page keeps the cursor where it was, so the parts must not change places under it.
+  const files = { [ownPath(B)]: file({ nt: { [V]: { t: 'theirs', m: 900 } }, saw: { [V]: {} } }) };
+  const d = await device(A, marks(), { [ownPath(A)]: file({ nt: { [V]: { t: 'mine', m: 800 } }, saw: { [V]: {} } }), ...files }), p = await openPage(d, clock);
+  t.eq(p.text(V), 'theirs' + JOIN + 'mine', 'the newest first');
+  for (const text of ['theirs' + JOIN + 'mine, typing', 'theirs' + JOIN + 'mine, typing on']) {
+    await write(p, () => p.note(V, text));
+    t.eq(p.text(V), text, 'as the reader has it');
+    t.eq((await openPage(d, clock)).text(V), text, 'and on a page opened after it');
+  }
+  t.eq(own(d).nt[V].t, 'mine, typing on', 'each device still has its own part only');
+});
+test('words-stay-when-two-saves-overlap-and-the-first-fails', async () => {
+  for (const [what, text] of [['changed', 'new words'], ['deleted', '']]) {
+    const d = await device(A, marks()), p = await openPage(d, clock), { process } = d.vault;
+    await write(p, () => p.note(V, 'old words'));
+    p.note(V, text);
+    let failed = false;
+    d.vault.process = async (f, fn) => { if (!failed) { failed = true; throw new Error('disk full'); } return process(f, fn); };
+    // The second leaves before the first has failed, and says of no note that it changed.
+    const first = failure(p.save()), second = p.save();
+    t.eq([await first, await second], ['disk full', undefined], 'the first fails, the second does not');
+    t.eq([p.text(V), texts(d.marks())[V]], [text || null, text || undefined], what);
+  }
+});
 test('notice-once-per-failure-and-again-after-recovery', async () => {
   const d = await device(A, START), p = await openPage(d, clock), { process } = d.vault;
   const fail = () => { d.vault.process = async (f, fn) => { if (f.path === MAIN) throw new Error('disk full'); return process(f, fn); }; };

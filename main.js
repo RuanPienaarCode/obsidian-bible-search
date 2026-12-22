@@ -942,6 +942,11 @@ function settleNote(said, main) {
 		if (main.text) notes = [...live, { text: main.text, m: main.m }];
 		for (const id of Object.keys(stamp)) { raise(seen, id, stamp[id]); raise(known, id, stamp[id]); }
 	}
+	// A note it took into account and does not show was changed or deleted since.
+	else if (claims) {
+		const have = noteParts(main.text);
+		for (const n of live) if (n.m <= timeIn(stamp, n.id) && !noteParts(n.text).every((t) => have.includes(t))) raise(seen, n.id, n.m);
+	}
 	// Seen by nobody: whoever wrote here had not read marks.json, and it would lose on time.
 	if (written && main.m >= read && main.m < Math.max(removed, ...live.map((n) => n.m))) {
 		const have = live.flatMap((n) => noteParts(n.text));
@@ -955,7 +960,9 @@ function settleNote(said, main) {
 		const m = Math.max(removed, dropped, claims && !main.text ? main.m : NOTHING);
 		return m === NOTHING || (written && main.m > m) ? null : { m, saw: dropped === NOTHING ? sawTimes(known) : null };
 	}
-	const text = [...new Set(notes.flatMap((n) => noteParts(n.text)))].join(NOTE_JOIN), m = Math.min(TIME_MAX, notes[0].m + (text === notes[0].text ? 0 : 1));
+	// The newest first. The very same parts stay as they are: a reader may be typing in one.
+	const parts = [...new Set(notes.flatMap((n) => noteParts(n.text)))], had = main && main.text ? noteParts(main.text) : [];
+	const text = (had.length === parts.length && had.every((t) => parts.includes(t)) ? had : parts).join(NOTE_JOIN), m = Math.min(TIME_MAX, notes[0].m + (text === notes[0].text ? 0 : 1));
 	if (written && main.m >= m && !(main.m === m && main.text === text)) return null;
 	return { text, m, saw: { ...sawTimes(known), ...(shown > read ? { main: shown } : {}) } };
 }
@@ -1071,7 +1078,8 @@ function recordMarks(mainText, devices, me, mine, base, last, held = []) {
 					// The reader had the rest in front of them, or it was just added to their words.
 					for (const times of [said && said.known, noteStamp(a)]) for (const id of Object.keys(times || {})) if (!leave.has(id)) raise(saw, id, times[id]);
 					x.text = text.filter((t) => !parts.has(t)).join(NOTE_JOIN);
-					if (leave.size) delete merged.nt[k];   // made again below, from the device files
+					// Made again below, from the device files: this only says the order.
+					if (leave.size) merged.nt[k] = { t: text.join(NOTE_JOIN), m: 0 };
 				}
 				if (main === null) saw.main = said ? said.read : 0;
 				else delete saw.main;
@@ -1120,6 +1128,16 @@ function carriedMarks(mine, base, view, held) {
 	for (const [k, was] of Object.entries(asObject(asObject(base).nt))) {
 		const x = nt.get(k), old = asObject(was).t;
 		if (((x && x.text) || "") !== (typeof old === "string" ? old : "")) from[k] = was;   // else put back as it was
+	}
+	/* A save that left while an earlier one was under way names no note that one carried. If
+	 * that one failed, the change is known only by comparing, as for the other marks. */
+	const [given, sent] = held.length > 1 ? held.map((m) => markEntries("nt", m)) : [];
+	for (const [k, x] of given ? nt : []) {
+		if (hasOwn(asObject(asObject(base).nt), k)) continue;
+		const g = given.get(k) || { m: NOTHING }, text = (a) => (a && a.text) || "";
+		if (text(x) === text(g) || (sent.get(k) && text(x) === text(sent.get(k))) || (x.text ? x.m <= g.m : x.m < g.m)) continue;
+		if (held.slice(2).some((m) => text(x) === text(markEntries("nt", m).get(k)) && x.text)) continue;   // what the page started with
+		from[k] = g.text ? { t: g.text, m: g.m } : null;
 	}
 	for (const kind of MARK_KINDS) {
 		const known = held.map((m) => markEntries(kind, m)), have = markEntries(kind, view), carried = new Set();
