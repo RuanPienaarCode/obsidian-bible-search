@@ -1423,7 +1423,7 @@ async function readCommentaryIndexMeta(app) {
  * Extras step offers this when a vault has no church-history data of its own.
  * Validates the shape before writing so a stray 404 HTML body can't land as data;
  * returns the number of calendar days written. */
-async function downloadOnThisDayPack(app) {
+async function downloadOnThisDayPack(app, stop) {
 	const res = await fetchPinned(ONTHISDAY_PACK_URL);
 	const status = res.status ?? 200;
 	if (status >= 400) throw new Error(`On This Day pack not available (HTTP ${status}).`);
@@ -1434,6 +1434,7 @@ async function downloadOnThisDayPack(app) {
 	if (!days.length || !/^\d{2}-\d{2}$/.test(days[0])) {
 		throw new Error("On This Day pack has an unexpected shape — nothing written.");
 	}
+	checkStop(stop);
 	const packPath = normalizePath(ONTHISDAY_PACK_PATH);
 	await ensureFolder(app, packPath.split("/").slice(0, -1).join("/"));
 	await writeVaultText(app, packPath, JSON.stringify(pack));
@@ -1469,7 +1470,7 @@ async function buildChurchHistoryFromVault(app) {
  * Extras step offers it when the vault has no denomination data of its own.
  * Validates the { eras, families, nodes } shape before writing; returns the
  * number of tree nodes written. */
-async function downloadChurchHistoryPack(app) {
+async function downloadChurchHistoryPack(app, stop) {
 	const res = await fetchPinned(CHURCHHISTORY_PACK_URL);
 	const status = res.status ?? 200;
 	if (status >= 400) throw new Error(`Church History pack not available (HTTP ${status}).`);
@@ -1479,6 +1480,7 @@ async function downloadChurchHistoryPack(app) {
 	if (!chShapeOk(pack)) {
 		throw new Error("Church History pack has an unexpected shape — nothing written.");
 	}
+	checkStop(stop);
 	const packPath = normalizePath(CHURCHHISTORY_PACK_PATH);
 	await ensureFolder(app, packPath.split("/").slice(0, -1).join("/"));
 	await writeVaultText(app, packPath, JSON.stringify(pack));
@@ -1498,7 +1500,7 @@ async function downloadChurchHistoryPack(app) {
  * number of entries written. */
 const lexShapeOk = (p) => Array.isArray(p) && p.length > 1000 &&
 	p.every((r) => Array.isArray(r) && r.length === 8 && /^[GH]\d+$/.test(r[0]));
-async function downloadLexiconPack(app) {
+async function downloadLexiconPack(app, stop) {
 	const res = await fetchPinned(LEXICON_PACK_URL);
 	const status = res.status ?? 200;
 	if (status >= 400) throw new Error(`Dictionary pack not available (HTTP ${status}).`);
@@ -1508,6 +1510,7 @@ async function downloadLexiconPack(app) {
 	if (!lexShapeOk(pack)) {
 		throw new Error("Dictionary pack has an unexpected shape — nothing written.");
 	}
+	checkStop(stop);
 	const packPath = normalizePath(LEXICON_PACK_PATH);
 	await ensureFolder(app, packPath.split("/").slice(0, -1).join("/"));
 	await writeVaultText(app, packPath, JSON.stringify(pack));
@@ -1625,6 +1628,7 @@ async function downloadPlatesPack(app, stop) {
 		checkStop(stop);
 		await writeVaultText(app, normalizePath(platePartPath(p.i)), JSON.stringify(body));
 	}
+	checkStop(stop);
 	await writeVaultText(app, normalizePath(PLATES_INDEX_PATH), JSON.stringify(index));
 	return index.plates.length;
 }
@@ -2008,7 +2012,15 @@ class OnboardingWizard extends Modal {
 			.onClick(() => this.next()));
 	}
 
+	// One tap at a time: checking the page path takes a moment, and a second tap in it
+	// would skip a step.
 	async next() {
+		if (this._stepping) return;
+		this._stepping = true;
+		try { await this.advance(); } finally { this._stepping = false; }
+	}
+
+	async advance() {
 		const step = this.steps()[this.stepIdx];
 		if (step === "locate") {
 			const path = normalizePath((this.data.htmlPath || "").trim());

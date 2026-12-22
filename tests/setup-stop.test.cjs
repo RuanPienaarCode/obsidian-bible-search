@@ -5,6 +5,7 @@
 const H = require('./helpers/harness.cjs');
 let requests = 0, onRequest = () => {};
 const notices = [];
+const bytes = (body) => new Uint8Array(new TextEncoder().encode(JSON.stringify(body)));
 const BOOKS = ['Genesis', 'Exodus', 'Ruth'];
 class Setting { constructor() { return new Proxy(this, { get: (o, k) => k in o ? o[k] : () => o }); } }
 class Modal { constructor(app) { this.app = app; this.titleEl = { setText() {} }; this.contentEl = el(); } open() {} close() { this.closed = true; } }
@@ -18,6 +19,8 @@ H.stubObsidian({
     requests++;
     await new Promise((r) => setImmediate(r));
     onRequest(requests);
+    const pack = /\/data\/([a-z0-9-]+)\.json$/.exec(url);
+    if (pack) return { status: 200, json: FILES[pack[1]], arrayBuffer: bytes(FILES[pack[1]]).buffer };
     if (url.endsWith('books.json')) return { status: 200, json: { books: BOOKS.map((b) => ({ id: T.BOOK_IDS[T.BOOK_ORDER.indexOf(b)], name: b, numberOfChapters: 20 })) } };
     return { status: 200, json: { chapter: { content: [{ type: 'verse', number: 1, content: ['words'] }] } } };
   },
@@ -95,16 +98,71 @@ test('disable-stops-the-build', async () => {
   t.eq(vault._writes.length, written, 'and writes nothing');
 });
 
-test('disable-stops-each-extra-pack', async () => {
-  for (const pack of ['downloadMapsPack', 'downloadPlatesPack', 'downloadPrayersPack']) {
+/* The smallest file each extra pack accepts. Each is pinned to its own checksum, so
+   that only the stop can keep it from being written. */
+const shapes = { land: [], lakes: [], rivers: [] };
+const place = { n: 'a', lat: 1, lon: 1 };
+const FILES = {
+  'on-this-day': { '01-01': [] },
+  'church-history': { eras: [], families: [], nodes: [{}] },
+  lexicon: Array.from({ length: 1001 }, (_, i) => ['G' + i, '', '', '', '', '', '', '']),
+  prayers: { notes: [{ path: 'Prayers/A.md', body: 'a' }, { path: 'Prayers/B.md', body: 'b' }] },
+  'places-map': { v: {}, p: Array.from({ length: 101 }, () => ['a', 1, 1, 0, 0]) },
+  basemap: { w: 1, h: 1, p: [1, 1, 1], ...shapes },
+  'basemap-world': { w: 1, h: 1, p: [1, 1, 1], ...shapes },
+  journeys: { j: [{ name: 'a', stops: [place, place] }] },
+  'history-map': { ch: [], otd: [] },
+  allotments: { a: [{ tribe: 'a', ch: 1, points: [place] }] },
+  plates: { plates: [0, 1].map((i) => ({ i, title: 'a', w: 1, h: 1, books: [] })) },
+  'plate-0': { mime: 'image/webp', data: 'A'.repeat(600) },
+  'plate-1': { mime: 'image/webp', data: 'A'.repeat(600) },
+};
+for (const pack of ['downloadOnThisDayPack', 'downloadChurchHistoryPack', 'downloadLexiconPack', 'downloadPrayersPack', 'downloadMapsPack', 'downloadPlatesPack']) {
+  test(`stop-reaches-${pack}`, async () => {
+    const pins = { ...T.PINNED_SHA256 };
+    try {
+      for (const [name, body] of Object.entries(FILES)) T.PINNED_SHA256[`data/${name}.json`] = await T.sha256Hex(bytes(body));
+      const whole = setUp();
+      await T[pack](whole.p.app, whole.p.setupStop());
+      const asked = requests;
+      t.ok(whole.vault._writes.length, 'left alone, it is written');
+      for (const act of [cancel, (p) => p.onunload()]) {
+        for (let n = 1; n <= asked; n++) {
+          const { vault, p } = setUp();
+          let written;
+          stopAt(n, () => { act(p); written = vault._writes.length; });
+          let err = null;
+          try { await T[pack](p.app, p.setupStop()); } catch (e) { err = e; }
+          t.ok(err && err.stopped, `stopped at request ${n}, it says so (${err})`);
+          t.eq([requests, vault._writes.length], [n, written], 'and asks for and writes nothing more');
+        }
+      }
+    } finally { Object.assign(T.PINNED_SHA256, pins); }
+  });
+}
+
+test('plates-stopped-at-the-last-one-are-not-listed', async () => {
+  const pins = { ...T.PINNED_SHA256 };
+  try {
+    for (const [name, body] of Object.entries(FILES)) T.PINNED_SHA256[`data/${name}.json`] = await T.sha256Hex(bytes(body));
     const { vault, p } = setUp();
-    const stop = p.setupStop();
-    p.onunload();
+    vault.on('create', (f) => { if (f.path === T.platePartPath(1)) p.onunload(); });
     let err = null;
-    try { await T[pack](p.app, stop); } catch (e) { err = e; }
-    t.ok(err && requests <= 1, `${pack} asks for no further file`);
-    t.eq(vault._writes, [], `${pack} writes nothing`);
-  }
+    try { await T.downloadPlatesPack(p.app, p.setupStop()); } catch (e) { err = e; }
+    t.ok(err && err.stopped && !vault._store.has(T.PLATES_INDEX_PATH), 'the index that lists them is not written');
+  } finally { Object.assign(T.PINNED_SHA256, pins); }
+});
+
+test('tapping-next-twice-moves-one-step', async () => {
+  const { p } = setUp();
+  const w = new mod.OnboardingWizard(p.app, p);
+  w.plugin = p; w.renderStep = () => {};
+  w.stepIdx = w.steps().indexOf('locate');
+  const from = w.stepIdx;
+  await Promise.all([w.next(), w.next()]);
+  t.eq(w.stepIdx, from + 1, 'the step after the page path is not skipped');
+  await w.next();
+  t.eq(w.stepIdx, from + 2, 'and Next works again');
 });
 
 test('a-setup-left-alone-finishes', async () => {
