@@ -219,6 +219,32 @@ test('an-extra-changed-while-the-wizard-is-open-still-warns', async () => {
   await button('On This Day', 'Replace my version').click();
   t.eq([read(at), w.data.layers.onthisday], [day('new'), false], 'the second replaces it, and a layer switched off stays off');
 });
+test('an-extra-that-cannot-be-read-is-not-replaced', async () => {
+  const at = T.ONTHISDAY_PACK_PATH, { vault, p, read } = await vaultFrom({ files: { [at]: day('mine') }, settings: await recorded(OTD, at, day('old')) });
+  await wizard(p, 'connect', 'extras');
+  const readBinary = vault.readBinary;
+  vault.readBinary = async () => { throw new Error('still syncing'); };
+  await button('On This Day', 'Update pack').click();
+  vault.readBinary = readBinary;
+  t.eq(read(at), day('mine'), 'nothing is replaced');
+  t.ok(notices.some((m) => /can't be read yet/.test(m)), notices.join('|'));
+});
+test('a-failed-replacement-still-says-replace', async () => {
+  const at = T.ONTHISDAY_PACK_PATH, { p, read } = await vaultFrom({ files: { [at]: day('mine') }, settings: await recorded(OTD, at, day('old')) });
+  await wizard(p, 'connect', 'extras');
+  await button('On This Day', 'Update pack').click();
+  await serve({});
+  await button('On This Day', 'Replace my version').click();
+  t.eq(read(at), day('mine'), 'the download failed, so nothing is replaced');
+  t.ok(button('On This Day', 'Replace my version'), 'and the button still says what it does');
+});
+test('one-changed-file-among-old-ones-keeps-the-extra', async () => {
+  const [a, b] = T.EXTRA_PACKS.find((x) => x.key === 'places').files();
+  const { p } = await vaultFrom({ files: { [T.MAPS_PACK_PATH]: 'mine', [T.BASEMAP_PACK_PATH]: 'mine' }, settings: { templateTag: T.VAULT_TAG } });
+  // The record says the first is current; the reader changed it since. The others are missing or old.
+  p.settings.packs = { [a.path]: T.PINNED_SHA256[a.rel], [b.path]: await T.sha256Hex(bytes('mine')) };
+  t.eq((await p.packStates()).places, 'edited', 'the changed file is noticed');
+});
 test('no-second-build-while-setup-is-downloading', async () => {
   const { p, page } = await vaultFrom(), before = page();
   const v = await view(p);
@@ -244,6 +270,7 @@ test('extras-from-before-the-record-are-known-by-their-content', async () => {
 test('maps-from-before-a-file-was-added-count-as-old', async () => {
   const files = Object.fromEntries(T.MAP_PACK_FILES.slice(0, 2).map((f) => [f.path, 'x']));
   const { p } = await vaultFrom({ files });
+  await serve({ ...served, ...Object.fromEntries(T.MAP_PACK_FILES.slice(0, 2).map((f) => [f.url.slice(T.RAW.length + 1), 'x'])) });
   p.settings.packs = Object.fromEntries(T.MAP_PACK_FILES.slice(0, 2).map((f) => [f.path, T.PINNED_SHA256[f.url.slice(T.RAW.length + 1)]]));
   t.eq(await T.packState(p.app, p.settings, T.EXTRA_PACKS.find((x) => x.key === 'places')), 'old', 'the missing ones are an update');
 });

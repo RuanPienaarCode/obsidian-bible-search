@@ -1809,9 +1809,11 @@ const EXTRA_PACKS = [
 ];
 const packRecord = (settings) => settings.packs || (settings.packs = {});
 
-// "absent" | "current" | "old" (untouched, a newer version is pinned) | "edited".
-// Reads a file only when the record does not already say it is the pinned version.
-async function packState(app, settings, pack) {
+// "absent" | "current" | "old" (untouched, a newer version is pinned) | "edited" |
+// "unreadable" (still syncing). Reads a file only when the record does not already say it
+// is the pinned version, unless the extra is "old": an update writes all its files, so
+// then `all` of them are read.
+async function packState(app, settings, pack, all) {
 	if (pack.key === "prayers") return prayersState(app, settings);
 	if (!pack.needs.every((p) => vaultFileAt(app, normalizePath(p)))) return "absent";
 	const record = packRecord(settings);
@@ -1820,14 +1822,15 @@ async function packState(app, settings, pack) {
 		const pin = PINNED_SHA256[rel], at = normalizePath(path);
 		const file = vaultFileAt(app, at);
 		if (!file) { old = true; continue; }        // a file the extra has gained since
-		if (record[at] === pin) continue;
+		if (record[at] === pin && !all) continue;
 		let hash;
 		try { hash = await sha256Hex(new Uint8Array(await app.vault.readBinary(file))); }
-		catch (e) { return "current"; }              // still syncing: ask again next time
+		catch (e) { return "unreadable"; }           // ask again next time
 		if (hash === pin) record[at] = pin;
 		else if (hash === record[at] || (PUBLISHED_BEFORE_RECORDS[rel] || "").split(" ").includes(hash.slice(0, 16))) old = true;
 		else edited = true;
 	}
+	if (old && !edited && !all) return packState(app, settings, pack, true);
 	return edited ? "edited" : old ? "old" : "current";
 }
 /* Notes are never "edited" as a whole: an update goes note by note (see
@@ -2506,10 +2509,13 @@ class OnboardingWizard extends Modal {
 			b.setButtonText(label).onClick(async () => {
 				b.setButtonText("Downloading…").setDisabled(true);
 				try {
-					if (update && !warned && await packState(this.app, this.plugin.settings, pack) === "edited") {
+					const state = update && !warned && await packState(this.app, this.plugin.settings, pack);
+					if (state === "unreadable") throw new Error(`The ${pack.name} files can't be read yet. They may still be syncing, so nothing was changed. Try again in a moment.`);
+					if (state === "edited") {
 						warned = true;
+						label = "Replace my version";
 						setting.setDesc(`The ${pack.name} files in this vault were changed, or were not made by this plugin. Updating replaces them, and what was changed is lost.`);
-						b.setButtonText("Replace my version").setDisabled(false);
+						b.setButtonText(label).setDisabled(false);
 						return;
 					}
 					const n = await this.plugin.installPack(pack, update);
@@ -3875,7 +3881,7 @@ class BibleSearchPlugin extends Plugin {
 	 * { done, message }: done when the page was built again; the message is for the reader. */
 	async updateAll(say) {
 		// The wizard's own downloads carry on behind a closed window, and end in a build.
-		if (this._rebuilding || this._setupRunning || this.settings.setupDownloads) return { done: false, message: "Bible Search is still being set up or rebuilt. Try again when that has finished." };
+		if (this._rebuilding || this._setupRunning || this.settings.setupDownloads) return { done: false, message: "Bible Search is still being set up or rebuilt. Try again when that has finished. If setup was interrupted, it goes on when Obsidian is restarted." };
 		this._rebuilding = true;
 		const stop = this.setupStop(), notes = [];
 		let failed = false;
