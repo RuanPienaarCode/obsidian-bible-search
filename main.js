@@ -318,17 +318,20 @@ const DOWNLOADABLE = [
 // without having been part of a reviewed release. Both are written by
 // tools/pin-release.js from the tag itself.
 // BEGIN PINNED — written by tools/pin-release.js; never edit by hand
-const VAULT_TAG = "v1.2.47";
+const VAULT_TAG = "v1.3.0";
 const PINNED_SHA256 = {
-	"Bible/bible-search-template.html": "477d078b3702cf4876445725f7a72aa8c620a872f034cf5fa1aefafc054644ee",
+	"Bible/bible-search-template.html": "e3026ac5ca3b8a941a9ce3db126276da061b12fb14fc108f36a7a851f5b58288",
 	"data/allotments.json": "8fa44d7c48c9700752cf49e4847778a169d7745d546011093af2917ffdc779b7",
 	"data/basemap-world.json": "6115947df678db8eec0ff99ea3ac302ca77a80aa150c1b84e2b5650a2f09c1f1",
 	"data/basemap.json": "de8d45688d51228f1ef92aebd7083b2bbd4582c612fa951c64711f9465974576",
-	"data/church-history.json": "2bb6dfddd400c31905a8b3a4f8263f1e06ee351864d49fd7cd7c1a5f89d88085",
-	"data/history-map.json": "4bd930e2da33968ed6d1b61f2eec067e143a047ca2ffac4ef2071516237d32a9",
-	"data/journeys.json": "fcf04d4546e42f55ae004d1d5a3e1045f6e5ebc0c564b0627f9bcc0a54d830fb",
+	"data/church-history.json": "3fdd9a4ab1f74a49f133ecd273428f444e2382f451806c83154aca47532ee833",
+	"data/history-map.json": "8a7073e1398e4722f6ed659fca996e90be8e377200d24f39770d63fa322a5ed4",
+	"data/journeys.json": "356682b205ebbeea3959df4b4b6eeefc193c0c448e57b511973731d3b2aa70a7",
 	"data/lexicon.json": "f2e91403cb2185a6ba85b1a4221151bea60d6558871b77b1018ccefe794d198c",
-	"data/on-this-day.json": "6348f19b311d3175997a1e606611436e4b005658c7b92b536e9b73abe73a7911",
+	"data/me.json": "6644ebf3f9d379b6bb4a05f611ad2fc886564f0df543e02b323abcebf9ffc9ac",
+	"data/mg.json": "f3bfbb65981ee6753df6322d436e10d7f7a48aa4732433adb0518a4032ff8ad6",
+	"data/mi.json": "ebbb675b2d08a8ecaa9eec8486581cc3e5ee1651ba3403211c047515066c2ff1",
+	"data/on-this-day.json": "cc0b27553628b3a09e9024f9395f996d52278d05ba57f44f674ee8c1d4bf0834",
 	"data/places-map.json": "7e827f2bf92069e425013452e5b134c1ed7b767491c0fd710eaa76739f239364",
 	"data/plate-0.json": "1c0c9bb6de96f6c27a187e40f315852d1238a7d5346eb15f152e5a55380602ba",
 	"data/plate-1.json": "aa03370c34b8f85a6e4a1c565ac5dd3f67666721845523f4e606b18ed688c98f",
@@ -342,6 +345,10 @@ const PINNED_SHA256 = {
 	"data/plate-9.json": "97da3a45459a2d2aac0cb554ac4a05ae57aa8d46a40db3c8ffa873ff57efb744",
 	"data/plates.json": "e908223f1bf7126d2ccb86dbd0247f05f044670adb52dcd54e8b5446603def4c",
 	"data/prayers.json": "977c960282368a3fd41ba2592833ec0090da0fd152822831368ec36ab967e644",
+	"data/rd.json": "a00da6264bbff6e09b7f70816d95189442cf547305c69f340d46f3ee17fa29ed",
+	"data/rl.json": "c13d0a0cc5d3a1b9a2bd7a2ed45e11e8755136aae24deb65ee4b974f0a6881ad",
+	"data/rm.json": "878f430169da971d3a63750f762c19617759b14c07e5a3247c6b8ae6a7bea362",
+	"data/rw.json": "984c79c6a1a92a3b9ffe023346597f5c853e7569826084d13948f2c30a75a833",
 };
 // END PINNED
 const RAW = `https://raw.githubusercontent.com/RuanPienaarCode/scripture-vault/${VAULT_TAG}`;
