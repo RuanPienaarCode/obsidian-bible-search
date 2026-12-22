@@ -48,7 +48,8 @@ already set up.
 The wizard asks two questions:
 
 - **Where does the search page live?** Default: `Bible Search.html` at the vault root.
-- **Which translations?** KJV and BSB by default, WEB optional. All public domain.
+- **Which translations?** KJV and BSB by default, WEB optional. All public domain
+  (the KJV except in the UK).
 
 A few minutes per translation, then it builds and opens. If you are already set up on
 another device, it adopts the existing page without rebuilding. Run the wizard again at
@@ -133,7 +134,10 @@ by themselves the next time Obsidian starts. Finished files are kept.
 
 ## Translations and licensing
 
-**Offered:** KJV, BSB, WEB — all public domain.
+**Offered:** KJV, BSB, WEB — all public domain (the KJV except in the UK, where Crown letters patent still control printing).
+
+**Dictionary:** Strong's Hebrew and Greek dictionaries, public domain, with the digital
+text from [Open Scriptures](https://github.com/openscriptures/strongs).
 
 **Not offered:** ESV, NLT, AMP and other modern versions. These licence *passage*
 quotation, not whole-Bible storage. If you hold the rights yourself, the in-app guide
