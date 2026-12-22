@@ -875,6 +875,13 @@ function mergeInto(file, mine, base) {
  * An older version leaves `gone` alone and writes another time. Its deletion then goes
  * by the time only, as it always did.
  *
+ * A note saved while marks.json has not reached the device was written without sight of
+ * the notes only marks.json has. Its `saw` then has an entry `main`: those before this
+ * time were taken into account, 0 when nothing is known. Without the entry that is all up
+ * to the note's own time. One that is later was seen by nobody and is shown below the new
+ * note. The joined copy in marks.json claims it with a `main` no device file has, so it
+ * stays until somebody who had both in front of them saves.
+ *
  * A colour with no time in a device file is not a change. It says what a highlight there
  * looks like, for when nothing else does. */
 const NOTHING = -1;   // before any time: a mark or a removal can be dated 0
@@ -882,7 +889,7 @@ const raise = (times, id, m) => { if (!hasOwn(times, id) || times[id] < m) times
 const timeIn = (times, id) => (hasOwn(times, id) ? times[id] : NOTHING);
 function sawTimes(saw) {
 	const out = {};
-	for (const id of Object.keys(asObject(saw)).sort()) if (DEVICE_NAME.test(id)) out[id] = markTime(saw[id]);
+	for (const id of Object.keys(asObject(saw)).sort()) if (id === "main" || DEVICE_NAME.test(id)) out[id] = markTime(saw[id]);
 	return out;
 }
 // What a note in marks.json, or its removal, took into account, or null when this plugin
@@ -903,19 +910,20 @@ const deviceNotes = (devices) => Object.keys(devices).sort().map((id) => ({
  *   live     the notes there are, each { id, text, m }
  *   seen     device → the newest of its notes that some other note took into account
  *   known    device → the newest of its notes these files account for at all
- *   removed  the latest removal, by the time of the note that was removed */
+ *   removed  the latest removal, by the time of the note that was removed
+ *   read     the notes only marks.json has are taken into account when before this */
 function verseNotes(list, k) {
 	const live = [], seen = {}, known = {};
-	let removed = NOTHING;
+	let removed = NOTHING, read = 0;
 	for (const { id, notes, removed: gone, saw } of list) {
 		const note = notes.get(k);
 		if (note && note.text) { live.push({ id, text: note.text, m: note.m }); raise(known, id, note.m); }
 		if (hasOwn(gone, k)) removed = Math.max(removed, markTime(gone[k]));
-		if (!hasOwn(saw, k)) continue;
-		const times = sawTimes(saw[k]);
+		const { main, ...times } = sawTimes(saw[k]);
+		read = Math.max(read, main !== undefined ? main : 1 + Math.max(note ? note.m : NOTHING, hasOwn(gone, k) ? markTime(gone[k]) : NOTHING));
 		for (const other of Object.keys(times)) { raise(seen, other, times[other]); raise(known, other, times[other]); }
 	}
-	return live.length || removed !== NOTHING || Object.keys(known).length ? { live, seen, known, removed } : null;
+	return live.length || removed !== NOTHING || Object.keys(known).length ? { live, seen, known, removed, read } : null;
 }
 const covers = (known, stamp) => Object.keys(stamp).every((id) => timeIn(known, id) >= stamp[id]);
 
@@ -923,27 +931,33 @@ const covers = (known, stamp) => Object.keys(stamp).every((id) => timeIn(known, 
  * entry marks.json has for it, if any: { text, m, saw }, { m, saw } for a removal, where
  * `saw` is null for one an older version made, or null to leave marks.json as it is. */
 function settleNote(said, main) {
-	const { live, removed } = said, seen = { ...said.seen }, known = { ...said.known };
-	const stamp = noteStamp(main), written = main && main.text && !stamp;
-	let notes = live;
+	const { live, removed, read } = said, seen = { ...said.seen }, known = { ...said.known };
+	const claims = noteStamp(main), written = main && main.text && !claims;
+	const { main: upTo = 0, ...stamp } = claims || {};
+	let notes = live, shown = upTo;
 	// Copied from a device file that has not reached this device: one more note, for now.
 	// A removal takes away the notes its reader had seen, and no others. It has the time
 	// of the note it removed, so a file that still has that note does not make it old news.
-	if (stamp && (!main.text || !covers(known, stamp))) {
+	if (claims && (!main.text || upTo > read || !covers(known, stamp))) {
 		if (main.text) notes = [...live, { text: main.text, m: main.m }];
 		for (const id of Object.keys(stamp)) { raise(seen, id, stamp[id]); raise(known, id, stamp[id]); }
 	}
+	// Seen by nobody: whoever wrote here had not read marks.json, and it would lose on time.
+	if (written && main.m >= read && main.m < Math.max(removed, ...live.map((n) => n.m))) {
+		const have = live.flatMap((n) => noteParts(n.text));
+		if (!noteParts(main.text).every((t) => have.includes(t))) { notes = [...live, { text: main.text, m: main.m }]; shown = main.m + 1; }
+	}
 	// A removal by an older version, which does not say what its reader had seen.
-	const dropped = main && !main.text && !stamp && main.m > removed ? main.m : NOTHING;
+	const dropped = main && !main.text && !claims && main.m > removed ? main.m : NOTHING;
 	notes = notes.filter((n) => n.m > dropped && (!n.id || n.m > timeIn(seen, n.id)))
 		.sort((a, b) => b.m - a.m || (a.text < b.text ? 1 : -1));
 	if (!notes.length) {
-		const m = Math.max(removed, dropped, stamp && !main.text ? main.m : NOTHING);
+		const m = Math.max(removed, dropped, claims && !main.text ? main.m : NOTHING);
 		return m === NOTHING || (written && main.m > m) ? null : { m, saw: dropped === NOTHING ? sawTimes(known) : null };
 	}
 	const text = [...new Set(notes.flatMap((n) => noteParts(n.text)))].join(NOTE_JOIN), m = Math.min(TIME_MAX, notes[0].m + (text === notes[0].text ? 0 : 1));
 	if (written && main.m >= m && !(main.m === m && main.text === text)) return null;
-	return { text, m, saw: sawTimes(known) };
+	return { text, m, saw: { ...sawTimes(known), ...(shown > read ? { main: shown } : {}) } };
 }
 
 // The device files' notes put into `marks`, for the verses in `only` or for all.
@@ -1022,7 +1036,8 @@ function combineMarks(mainText, devices) {
  *   touched  the verses whose note this save changed in it
  *   main     the text marks.json must hold; mainText itself when it already does
  * `base` is mergeMarks' base. `last` is what the file holds now, when a save is made again
- * from what it held before: its times are used up. `held`: see carriedMarks. */
+ * from what it held before: its times are used up. `held`: see carriedMarks. With no
+ * mainText the notes saved are marked as written without sight of marks.json. */
 function recordMarks(mainText, devices, me, mine, base, last, held = []) {
 	const main = mainText === null ? null : parseMarks(mainText), all = combineInto(main, devices);
 	const seed = asObject(base).seed, list = deviceNotes(devices);
@@ -1049,7 +1064,7 @@ function recordMarks(mainText, devices, me, mine, base, last, held = []) {
 					/* Another device's note that is still there whole, and that the reader here did not
 					 * write, stays that device's: this one neither copies it nor claims to replace it.
 					 * Only with every file here that marks.json speaks of: a late one may claim it. */
-					const text = noteParts(x.text), had = noteParts(asObject(from[k]).t), all = !!said && covers(said.known, noteStamp(a) || {});
+					const text = noteParts(x.text), had = noteParts(asObject(from[k]).t), all = !!said && covers({ ...said.known, main: said.read }, noteStamp(a) || {});
 					const ours = [...noteParts(asObject(asObject(mine.nt)[k]).t).filter((t) => !had.includes(t)), ...noteParts(asObject(own.nt[k]).t)];
 					const theirs = (all ? said.live : []).filter((n) => n.id !== me && n.m > timeIn(said.seen, n.id) && noteParts(n.text).every((t) => text.includes(t) && !ours.includes(t)));
 					const leave = new Set(theirs.map((n) => n.id)), parts = new Set(theirs.flatMap((n) => noteParts(n.text)));
@@ -1058,6 +1073,8 @@ function recordMarks(mainText, devices, me, mine, base, last, held = []) {
 					x.text = text.filter((t) => !parts.has(t)).join(NOTE_JOIN);
 					if (leave.size) delete merged.nt[k];   // made again below, from the device files
 				}
+				if (main === null) saw.main = said ? said.read : 0;
+				else delete saw.main;
 				// A time says which of this device's notes another one has seen, so none is used twice.
 				if (x.text) x.m = Math.min(TIME_MAX, Math.max(x.m, 1 + Math.max(...[asObject(own.nt[k]).m, times[k], saw[me], asObject(asObject(asObject(last).nt)[k]).m].map(markTime))));
 				if (x.text) { own.nt[k] = { t: x.text, m: x.m }; delete saw[me]; }
@@ -1185,6 +1202,7 @@ class MarksFiles {
 		this.name = null;
 		this.read = new Map();        // path → { mtime, size, marks }, marks null when unreadable
 		this.lastMain = undefined;    // marks.json when it could last be read, for when it is damaged or gone
+		this.first = false;           // that nothing at all was here when this device first saved
 		this.busy = Promise.resolve();
 		this.told = false;            // that marks.json is behind
 	}
@@ -1243,10 +1261,12 @@ class MarksFiles {
 	 * does not: a sync came in between, and the caller starts again.
 	 * One that is missing is made only when no other device has a file here. If one has,
 	 * marks.json is still on its way or was lost, and a new one with less in it could
-	 * replace the full one on every device. */
+	 * replace the full one on every device. The same when this device has a file from
+	 * before and marks.json was not read since the start: there was one. */
 	async writeMain(before, text) {
 		if (before === null) {
 			if (this.deviceFiles().some((f) => deviceOfPath(f.path) !== this.name)) return true;
+			if (this.lastMain === undefined && !this.first) return true;
 			if (this.app.vault.getAbstractFileByPath(MARKS_PATH)) return false;
 			await ensureFolder(this.app, DATA_PATH);
 			await this.app.vault.create(MARKS_PATH, text);
@@ -1310,6 +1330,7 @@ class MarksFiles {
 			}
 			// What the save is made from: marks.json, or what it last held if it has gone since.
 			const known = () => (main === null && this.lastMain !== undefined ? this.lastMain : main);
+			if (known() === null && !this.deviceFiles().length) this.first = true;
 			let { text, before } = await this.saveOwn(known(), mine, base, held);
 			pane.marks = mine;
 			try {
@@ -1322,7 +1343,7 @@ class MarksFiles {
 				}
 				this.told = false;
 			} catch (e) { this.behind(e); }
-			this.lastMain = text;
+			if (known() !== null) this.lastMain = text;   // else marks.json was not read yet
 			pane.given = parseMarks(text);
 			return text;
 		});

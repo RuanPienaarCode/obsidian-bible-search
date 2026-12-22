@@ -192,5 +192,155 @@ test('removed-colour-returns-with-a-new-highlight', async () => {
     t.eq([d.marks().hl, d.marks().sets.find((s) => s.id === 'r1')], [{ [V]: 'r1' }, red], `the reader of ${what} has just used it`);
   }
 });
+/* marks.json has not reached this device yet, as on a new phone: what is written now is
+   written without sight of the notes in it. */
+const PAGE_FILE = file({ nt: { [X]: { t: 'theirs', m: 7 } }, saw: { [X]: {} } });
+const BOTH = 'new' + JOIN + 'from before';
+const give = (from, to, name) => { to.vault._external(ownPath(name), from.vault._store.get(ownPath(name))); };
+const read = async (d) => (await openPage(d, clock)).text(W);
+// Read once and then again: the second time nothing is left to write.
+const settled = async (d, want, what) => {
+  t.eq(await read(d), want, what);
+  const n = d.writes();
+  t.eq([await read(d), d.writes()], [want, n], what + ', settled');
+};
+const stays = async (d, want, what) => { await settled(d, want, what); d.sync(START); await settled(d, want, what + ', also when an old marks.json returns'); };
+const writtenBlind = async (text, files = { [ownPath(B)]: PAGE_FILE }) => {
+  const d = await device(A, undefined, files), p = await openPage(d, clock);
+  await write(p, () => p.note(W, text));
+  return d;
+};
+test('note-written-before-main-file-arrives-keeps-the-old-one', async () => {
+  for (const [what, files] of [['another device’s file is here', undefined], ['nothing else is here', {}]]) {
+    const d = await writtenBlind('new', files);
+    t.eq(await read(d), 'new', 'shown straight away');
+    d.sync(START);
+    await stays(d, BOTH, `both, where ${what}`);
+    t.eq(own(d).saw[W].main, 0, 'its file says that nothing older was known');
+    const e = await device(B, START, { [ownPath(A)]: d.vault._store.get(ownPath(A)) });
+    await stays(e, BOTH, 'the same on another device');
+    // marks.json with both in it comes before the device's file does.
+    const f = await device(C, d.text());
+    await settled(f, BOTH, 'and on one that has only marks.json');
+  }
+  const same = await writtenBlind('from before');
+  same.sync(START);
+  await stays(same, 'from before', 'the same words are shown once');
+  // Written with marks.json known: the later note stands, as it always did.
+  const known = await device(A, START), q = await openPage(known, clock);
+  await write(q, () => q.note(W, 'changed'));
+  t.eq(own(known).saw[W].main, undefined, 'no mark on a note written with marks.json there');
+  await stays(known, 'changed', 'a note whose reader had the old one in front of them replaces it');
+});
+test('note-already-replaced-elsewhere-stays-away', async () => {
+  const e = await device(B, START), p = await openPage(e, clock);
+  await write(p, () => p.note(W, 'replaced'));
+  const d = await device(A, undefined, { [ownPath(B)]: e.vault._store.get(ownPath(B)) }), q = await openPage(d, clock);
+  await write(q, () => q.note(W, 'replaced, and more'));
+  d.sync(START);
+  await stays(d, 'replaced, and more', 'the device it builds on had seen the old note');
+  await write(q, () => q.note(W, ''));
+  await stays(d, null, 'and so it is with a deletion');
+  // Replaced on this very device, which then starts again without marks.json.
+  for (const text of ['mine, and more', '']) {
+    const own = await device(A, START), r = await openPage(own, clock);
+    await write(r, () => r.note(W, 'mine'));
+    const again = await device(A, undefined, { [ownPath(A)]: own.vault._store.get(ownPath(A)) }), s = await openPage(again, clock);
+    await write(s, () => s.note(W, text));
+    again.sync(START);
+    await stays(again, text || null, text ? 'its own earlier note had replaced the old one' : 'also when that one is deleted');
+  }
+});
+test('two-devices-write-before-main-file-arrives', async () => {
+  const d = await writtenBlind('one', {}), e = await device(B, undefined), p = await openPage(e, clock);
+  await write(p, () => p.note(W, 'two'));
+  const all = ['two', 'one', 'from before'].join(JOIN);
+  d.sync(START); e.sync(START);
+  await settled(d, 'one' + JOIN + 'from before', 'the first device'); await settled(e, 'two' + JOIN + 'from before', 'the second');
+  give(d, e, A); give(e, d, B);
+  // Whichever marks.json is the one that stays.
+  for (const main of [d.text(), e.text(), JSON.stringify(START)]) {
+    for (const x of [d, e]) { x.sync(main); t.eq((await read(x)).split(JOIN).sort(), all.split(JOIN).sort(), 'all three'); }
+    t.eq(d.text(), e.text(), 'the same on both');
+  }
+  await stays(d, await read(d), 'and so it stays');
+});
+test('tidied-on-one-device-ends-it-for-all', async () => {
+  for (const [what, text] of [['tidied', 'one text'], ['deleted', ''], ['the old part taken out', 'new'], ['the new part taken out', 'from before'], ['the old part changed', BOTH + ', changed']]) {
+    for (const [where, name] of [['here', A], ['on another device', B]]) {
+      const d = await writtenBlind('new');
+      d.sync(START); await read(d);
+      const e = name === A ? d : await device(B, d.text(), { [ownPath(A)]: d.vault._store.get(ownPath(A)) }), p = await openPage(e, clock);
+      t.eq(p.text(W), BOTH, 'both in front of the reader');
+      await write(p, () => p.note(W, text));
+      if (e !== d) { give(e, d, B); await stays(d, text || null, `${what} ${where}, seen here`); }
+      await stays(e, text || null, `${what} ${where}`);
+    }
+  }
+});
+test('deletion-before-main-file-arrives-shows-the-unseen-note', async () => {
+  const d = await writtenBlind('a draft'), p = await openPage(d, clock);
+  await write(p, () => p.note(W, ''));
+  t.eq(await read(d), null, 'the draft is gone');
+  d.sync(START);
+  await stays(d, 'from before', 'the note nobody had seen is shown');
+  const q = await openPage(d, clock);
+  await write(q, () => q.note(W, ''));
+  await stays(d, null, 'and deleting that one is final');
+});
+test('second-save-while-main-file-is-missing-still-counts-as-unread', async () => {
+  const d = await writtenBlind('first'), p = await openPage(d, clock);
+  await write(p, () => p.note(W, 'second'));
+  d.sync(START);
+  await stays(d, 'second' + JOIN + 'from before', 'without the words the reader had changed');
+  // The other way round: a later save with marks.json there takes the mark away.
+  t.eq(own(d).saw[W].main, 0, 'marked');
+  const q = await openPage(d, clock);
+  await write(q, () => q.note(W, 'third'));
+  t.eq(own(d).saw[W].main, undefined, 'and no longer');
+});
+test('restart-alone-does-not-create-a-small-main-file', async () => {
+  const d = await device(A, START), p = await openPage(d, clock);
+  await write(p, () => p.note(V, 'mine'));
+  // The app starts again, and marks.json is not here.
+  const e = await device(A, undefined, { [ownPath(A)]: d.vault._store.get(ownPath(A)) }), q = await openPage(e, clock);
+  for (const text of ['mine, one', 'mine, two']) {
+    await write(q, () => q.note(V, text));
+    t.eq([e.text(), texts(q.marks)], [undefined, { [V]: text }], 'saved and shown, and no marks.json made');
+  }
+  e.sync(START);
+  t.eq(texts((await openPage(e, clock)).marks), { [V]: 'mine, two', [W]: 'from before' }, 'the full one is whole when it comes');
+  // Lost for good: an empty one brings it back.
+  await remove(e, MAIN); const f = await device(A, '{}', { [ownPath(A)]: e.vault._store.get(ownPath(A)) });
+  await openPage(f, clock);
+  t.eq(texts(f.marks()), { [V]: 'mine, two' }, 'an empty marks.json is filled again');
+  // A vault with no marks at all gets its marks.json, also when the first try fails.
+  const g = await device(A, undefined), r = await openPage(g, clock), { create } = g.vault;
+  g.vault.create = async (path, text) => { if (path === MAIN) throw new Error('disk full'); return create(path, text); };
+  await write(r, () => r.note(V, 'the first ever'));
+  t.eq(g.text(), undefined, 'the first try failed');
+  g.vault.create = create;
+  await write(r, () => r.note(X, 'the second'));
+  t.eq(texts(g.marks()), { [V]: 'the first ever', [X]: 'the second' }, 'a first use makes marks.json');
+});
+test('notice-once-per-failure-and-again-after-recovery', async () => {
+  const d = await device(A, START), p = await openPage(d, clock), { process } = d.vault;
+  const fail = () => { d.vault.process = async (f, fn) => { if (f.path === MAIN) throw new Error('disk full'); return process(f, fn); }; };
+  said.length = 0;
+  for (const by of ['a save', 'an opening']) {
+    fail();
+    for (const text of [by + ' 1', by + ' 2']) { p.note(V, text); t.eq(await failure(p.save()), null, 'the save is done'); }
+    await openPage(d, clock);
+    t.eq(said.length, 1, `one notice for two saves and an opening, before ${by}`);
+    t.ok(/saved on this device/.test(said[0]) && /marks\.json could not be updated/.test(said[0]) && /other devices may not show these marks yet/i.test(said[0]) && /disk full/.test(said[0]), 'it says what that means: ' + said[0]);
+    said.length = 0;
+    d.vault.process = process;
+    if (by === 'a save') await p.save(); else await openPage(d, clock);
+    t.eq(texts(d.marks())[V], by + ' 2', 'marks.json catches up at ' + by);
+  }
+  fail();
+  p.note(V, 'again'); await p.save();
+  t.eq(said.length, 1, 'and after that a new failure is told again');
+});
 
 (async () => { const only = process.argv[2]; await H.runCases(cases.filter(([n]) => !only || n.includes(only))); t.done('What a page carries along changes nothing, and nothing known is dropped'); })();
