@@ -314,6 +314,166 @@ test('a-plate-changed-while-the-update-runs-is-kept', async () => {
   t.eq(read(T.platePartPath(1)), 'mine', 'it is kept');
   t.ok(notices.some((m) => /Atlas plates was kept/.test(m)), notices.join('|'));
 });
+/* Two devices share a vault, and its settings with it. The other one runs a later version of
+   the plugin, with a later file: this very main.js, under a later tag. */
+const later = (() => {
+  const fs = require('fs'), dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'bible-search-later-')), file = path.join(dir, 'main.js');
+  const own = process.env.BIBLE_SEARCH_MAIN ? path.resolve(process.env.BIBLE_SEARCH_MAIN) : path.join(__dirname, '..', 'main.js');
+  fs.writeFileSync(file, fs.readFileSync(own, 'utf8').replace(/const VAULT_TAG = "v[\d.]+"/, 'const VAULT_TAG = "v99.0.0"'));
+  try { return require(file); } finally { fs.rmSync(dir, { recursive: true }); }
+})();
+// The other device downloads `key` as `files` have it. Returns this device, started after that arrived.
+async function afterLaterDevice(key, files, before = {}) {
+  const here = await vaultFrom({ files: before, settings: { templateTag: T.VAULT_TAG } }), there = new later();
+  Object.assign(there, { app: here.p.app, loadData: async () => ({ ...here.p.settings }), saveData: async (s) => { there.saved = JSON.parse(JSON.stringify(s)); } });
+  await there.loadSettings();
+  const mine = served, pins = later.__testables.PINNED_SHA256;
+  served = files;
+  for (const [rel, text] of Object.entries(files)) pins[rel] = await T.sha256Hex(bytes(text));
+  await there.installPack(later.__testables.EXTRA_PACKS.find((x) => x.key === key));
+  served = mine; asked.length = 0;
+  const p = new mod();
+  Object.assign(p, { app: here.p.app, loadData: async () => ({ ...there.saved, extrasWaiting: false }), saveData: async (s) => { p.saved = JSON.parse(JSON.stringify(s)); }, activateView: async () => {}, refreshViews() {} });
+  await p.loadSettings();
+  return { ...here, p, there };
+}
+test('an-older-device-leaves-a-later-extra-alone', async () => {
+  const at = T.ONTHISDAY_PACK_PATH, { p, read } = await afterLaterDevice('onthisday', { [OTD]: day('later') });
+  t.eq(read(at), day('later'), 'the other device wrote its file');
+  t.eq((await p.packStates()).onthisday, 'newer', 'which is known to be later than ours');
+  t.ok(!(await view(p)).bar, 'no notice offers an older one');
+  await wizard(p, 'connect', 'extras');
+  t.eq(row('On This Day').buttons.length, 0, 'nor does the wizard');
+  await p.updateAll(() => {});
+  t.eq([read(at), asked.includes(OTD)], [day('later'), false], 'an update for another reason leaves it');
+});
+test('a-later-extra-with-a-file-missing-here-is-not-filled-with-older-ones', async () => {
+  const files = { ...PACKS, 'data/history-map.json': JSON.stringify({ ch: [], otd: [], later: 1 }) }, hm = 'Bible/search-data/hm.json';
+  const { vault, p, read } = await afterLaterDevice('places', files);
+  await serve({ ...served, ...PACKS });
+  await vault.delete(vault.getAbstractFileByPath('Bible/search-data/jr.json'));
+  t.eq((await p.packStates()).places, 'newer', 'one later file is enough');
+  let e; try { await p.installPack(T.EXTRA_PACKS.find((x) => x.key === 'places')); } catch (x) { e = x; }
+  t.ok(e && e.newer && /newer version/.test(e.message), 'a download asked for all the same is refused: ' + (e && e.message));
+  t.eq(read(hm), files['data/history-map.json'], 'and nothing is replaced');
+});
+test('a-file-both-versions-share-does-not-hold-back-an-update', async () => {
+  const [a, b] = packFiles('plates'), { p } = await vaultFrom({ files: { [a.path]: 'same', [b.path]: 'old' }, settings: { templateTag: T.VAULT_TAG } });
+  const same = await T.sha256Hex(bytes('same')), two = { ...T.EXTRA_PACKS.find((x) => x.key === 'plates'), files: () => [a, b] };
+  T.PINNED_SHA256[a.rel] = same;
+  Object.assign(p.settings, { packs: { [a.path]: same, [b.path]: await T.sha256Hex(bytes('old')) }, packTags: { [a.path]: { pin: same, tag: 'v99.0.0' } } });
+  t.eq(await T.packState(p.app, p.settings, two), 'old', 'the other file is older than ours');
+  await p.app.vault.delete(p.app.vault.getAbstractFileByPath(b.path));
+  t.eq(await T.packState(p.app, p.settings, two), 'old', 'also when it is gone: ours is no older than what the later version had');
+});
+test('an-older-device-does-not-offer-its-older-prayers', async () => {
+  const pack = (body) => JSON.stringify({ notes: [{ path: 'Prayers/One.md', body }] });
+  const { p, read } = await afterLaterDevice('prayers', { [PRAY]: pack('later') });
+  await serve({ ...served, [PRAY]: pack('ours') });
+  t.eq((await p.packStates()).prayers, 'newer');
+  await p.updateAll(() => {});
+  t.eq(read('Prayers/One.md'), 'later', 'the note stays');
+});
+test('a-later-extra-that-arrives-during-an-update-is-kept', async () => {
+  const at = T.ONTHISDAY_PACK_PATH, { vault, p, read } = await vaultFrom({ files: { [at]: day('old') }, settings: await recorded(OTD, at, day('old')) });
+  const pin = await T.sha256Hex(bytes(day('later')));
+  during(OTD, () => { vault._external(at, day('later')); p.settings.packs[at] = pin; p.settings.packTags = { [at]: { pin, tag: 'v99.0.0' } }; });
+  await (await view(p)).press();
+  t.eq(read(at), day('later'), 'kept');
+  t.ok(notices.some((m) => /On This Day.*newer version/.test(m)) && !notices.some((m) => /changed/.test(m)), notices.join('|'));
+});
+// The other device's file and settings reach a device that has been open all along.
+const arrives = (vault, p, at, text, pin, more = {}) => {
+  if (text) vault._external(at, text);
+  p.saved = JSON.parse(JSON.stringify({ ...p.settings, ...more }));
+  p.saved.packs = { ...p.saved.packs, [at]: pin }; p.saved.packTags = { ...p.saved.packTags, [at]: { pin, tag: 'v99.0.0' } };
+  p.loadData = async () => JSON.parse(JSON.stringify(p.saved));
+};
+test('any-save-keeps-what-a-later-device-recorded', async () => {
+  const at = T.ONTHISDAY_PACK_PATH, pin = await T.sha256Hex(bytes(day('later')));
+  const { vault, p } = await vaultFrom({ files: { [at]: day('old') }, settings: await recorded(OTD, at, day('old')) });
+  arrives(vault, p, at, null, pin);
+  await p.saveSettings();                       // a switch in the settings, or the start of an update
+  t.eq([p.saved.packs[at], p.saved.packTags[at]], [pin, { pin, tag: 'v99.0.0' }], 'the record is still there');
+  t.eq((await p.packStates()).onthisday, 'newer');
+});
+test('an-update-pressed-before-the-later-file-arrives-writes-no-older-one', async () => {
+  const at = T.ONTHISDAY_PACK_PATH, pin = await T.sha256Hex(bytes(day('later')));
+  const { vault, p, read } = await vaultFrom({ files: { [at]: day('old') }, settings: { ...await recorded(OTD, at, day('old')), templateTag: 'v1.2.40' } });
+  const v = await view(p);
+  arrives(vault, p, at, null, pin);
+  await v.press();
+  t.eq([read(at), p.saved.packs[at]], [day('old'), pin], 'the later one can still come');
+});
+test('later-prayers-still-on-their-way-are-not-replaced-by-older-ones', async () => {
+  const { vault, p, read } = await vaultFrom({ settings: { templateTag: T.VAULT_TAG } }), prayers = T.EXTRA_PACKS.find((x) => x.key === 'prayers');
+  await serve({ ...served, [PRAY]: JSON.stringify({ notes: [{ path: 'Prayers/One.md', body: 'ours' }] }) });
+  arrives(vault, p, PRAY, null, 'e'.repeat(64), { prayerNotes: { 'Prayers/One.md': 'theirs' } });
+  let e; try { await p.installPack(prayers); } catch (x) { e = x; }
+  t.ok(e && e.newer, 'refused: ' + (e && e.message)); t.eq(read('Prayers/One.md'), undefined, 'nothing written');
+  await p.saveSettings();
+  t.eq(p.saved.prayerNotes, { 'Prayers/One.md': 'theirs' }, 'and what is known of each note is kept');
+});
+test('a-later-extra-that-syncs-in-while-the-app-is-open-is-left-alone', async () => {
+  const at = T.ONTHISDAY_PACK_PATH, pin = await T.sha256Hex(bytes(day('later')));
+  const { vault, p, read } = await vaultFrom({ files: { [at]: day('old') }, settings: await recorded(OTD, at, day('old')) });
+  t.eq((await p.packStates()).onthisday, 'old', 'before');
+  arrives(vault, p, at, day('later'), pin);
+  let e; try { await p.installPack(T.EXTRA_PACKS.find((x) => x.key === 'onthisday')); } catch (x) { e = x; }
+  t.ok(e && e.newer, 'a download is refused as older: ' + (e && e.message));
+  p._packStates = null;
+  t.eq((await p.packStates()).onthisday, 'newer', 'and the next look says so');
+  await p.saveSettings();
+  t.eq([read(at), p.saved.packs[at], p.saved.packTags[at]], [day('later'), pin, { pin, tag: 'v99.0.0' }], 'nor does saving forget it');
+});
+test('a-later-extra-that-syncs-in-during-the-download-is-kept', async () => {
+  const at = T.ONTHISDAY_PACK_PATH, pin = await T.sha256Hex(bytes(day('later')));
+  const { vault, p, read } = await vaultFrom({ files: { [at]: day('old') }, settings: await recorded(OTD, at, day('old')) });
+  during(OTD, () => arrives(vault, p, at, day('later'), pin));
+  await (await view(p)).press();
+  t.eq(read(at), day('later'), 'kept');
+  t.ok(notices.some((m) => /On This Day.*newer version/.test(m)), notices.join('|'));
+});
+test('settings-that-arrive-before-their-file-are-not-overwritten', async () => {
+  const at = T.ONTHISDAY_PACK_PATH, pin = await T.sha256Hex(bytes(day('later')));
+  const { vault, p } = await vaultFrom({ files: { [at]: day('new') }, settings: { templateTag: T.VAULT_TAG } });
+  T.PINNED_SHA256[OTD] = await T.sha256Hex(bytes(day('new')));
+  arrives(vault, p, at, null, pin);
+  t.eq((await p.packStates()).onthisday, 'newer', 'our own file is still here, a later one is on its way');
+  t.eq([p.settings.packs[at], p.settings.packTags[at].tag], [pin, 'v99.0.0'], 'the record stays');
+  vault._external(at, day('later')); p._packStates = null;
+  t.eq((await p.packStates()).onthisday, 'newer', 'so the file is known when it comes');
+});
+test('settings-that-cannot-be-read-stop-nothing', async () => {
+  const at = T.ONTHISDAY_PACK_PATH, { p } = await vaultFrom({ files: { [at]: day('old') }, settings: await recorded(OTD, at, day('old')) });
+  for (const odd of [async () => null, async () => ({ packTags: { [at]: null } }), async () => { throw new Error('half synced'); }]) {
+    p.loadData = odd; p._packStates = null;
+    t.eq((await p.packStates()).onthisday, 'old');
+  }
+});
+test('prayers-both-versions-share-can-be-downloaded-again', async () => {
+  const { p } = await vaultFrom({ files: { 'Prayers/One.md': 'same' }, settings: { templateTag: T.VAULT_TAG } }), pin = T.PINNED_SHA256[PRAY];
+  Object.assign(p.settings, { packs: { [PRAY]: pin }, packTags: { [PRAY]: { pin, tag: 'v99.0.0' } } });
+  t.eq((await p.packStates()).prayers, 'current');
+});
+test('only-the-tag-of-this-very-file-counts', async () => {
+  const at = T.ONTHISDAY_PACK_PATH, pin = await T.sha256Hex(bytes(day('old')));
+  for (const [tags, why] of [[{ [at]: { pin: 'f'.repeat(64), tag: 'v99.0.0' } }, 'the tag of a copy an older plugin has since replaced'], [{ [at]: { pin, tag: 'v0.0.1' } }, 'an earlier tag'], [{ [at]: { pin, tag: T.VAULT_TAG } }, 'our own tag'], [{ [at]: null }, 'an empty one'], [{ [at]: { pin } }, 'no tag'], [undefined, 'a record from before tags']]) {
+    const { p } = await vaultFrom({ files: { [at]: day('old') }, settings: { ...await recorded(OTD, at, day('old')), packTags: tags } });
+    t.eq((await p.packStates()).onthisday, 'old', why);
+  }
+});
+test('a-download-records-the-version-it-came-with', async () => {
+  const at = T.ONTHISDAY_PACK_PATH, { p } = await vaultFrom({ files: { [at]: day('old') }, settings: await recorded(OTD, at, day('old')) });
+  await (await view(p)).press();
+  t.eq(p.saved.packTags[at], { pin: T.PINNED_SHA256[OTD], tag: T.VAULT_TAG });
+});
+test('a-file-found-current-does-not-lose-a-later-tag', async () => {
+  const at = T.ONTHISDAY_PACK_PATH, { p } = await afterLaterDevice('onthisday', { [OTD]: day('new') });
+  T.PINNED_SHA256[OTD] = await T.sha256Hex(bytes(day('new')));
+  await p.packStates();
+  t.eq(p.settings.packTags[at].tag, 'v99.0.0', 'the same file in both versions');
+});
 test('an-extra-that-cannot-be-read-is-named-by-the-update', async () => {
   const ch = T.CHURCHHISTORY_PACK_PATH, otd = T.ONTHISDAY_PACK_PATH;
   const { vault, p, read } = await vaultFrom({ files: { [ch]: 'old', [otd]: day('old') }, settings: { templateTag: T.VAULT_TAG, packs: { [ch]: await T.sha256Hex(bytes('old')), [otd]: await T.sha256Hex(bytes(day('old'))) } } });
