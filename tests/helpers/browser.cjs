@@ -12,7 +12,7 @@ async function openPage(bin, url) {
   if (!/headless.shell/.test(path.basename(bin))) flags.unshift('--headless=new');
   const proc = spawn(bin, [...flags, 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
   const exited = new Promise((r) => proc.on('exit', r));
-  const close = async () => { proc.kill(); await exited; fs.rmSync(profile, { recursive: true, force: true, maxRetries: 5 }); };
+  const close = async () => { proc.kill('SIGKILL'); await exited; fs.rmSync(profile, { recursive: true, force: true, maxRetries: 5 }); };
   try {
     const endpoint = await new Promise((resolve, reject) => {
       let log = '';
@@ -41,7 +41,8 @@ async function openPage(bin, url) {
       if (r.exceptionDetails) throw new Error((r.exceptionDetails.exception || {}).description || r.exceptionDetails.text);
       return r.result.value;
     };
-    return { run, close };
+    // `send` is the protocol itself, for a test that sets the screen size or takes a picture.
+    return { run, send, close };
   } catch (e) { await close(); throw e; }
 }
 module.exports = { openPage };
