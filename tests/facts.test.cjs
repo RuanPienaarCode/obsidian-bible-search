@@ -91,6 +91,13 @@ test('every day on the map says what On This Day says', () => {
     same(plain(blurb), plain(e.blurb), date + ' ' + title);
   }
 });
+test('the Azusa revival is pinned where it began, and its church where it met', () => {
+  const [, , , lat, lng, place] = one(map.otd.filter((d) => d[0] === '04-09' && d[1] === 'The Azusa Street Revival begins'), 'the 9 April pin');
+  same(place, 'Bonnie Brae Street, Los Angeles', '9 April place');
+  // 216 North Bonnie Brae Street, by OpenStreetMap and the US Census address search.
+  if (Math.abs(lat - 34.0671) > 0.0005 || Math.abs(lng + 118.2669) > 0.0005) throw new Error(`9 April is at ${lat}, ${lng}`);
+  same(one(map.ch.filter((c) => c[0] === 'azusa'), 'azusa')[6], 'Azusa Street, Los Angeles', 'the church');
+});
 test('an emblem that needs a credit has one on the page', () => {
   const owed = Object.values(church.emblems).filter((e) => !/^(public domain|cc0)$/i.test(e.licence));
   if (!owed.some((e) => /Hussite/.test(e.file))) throw new Error('the Hussite emblem is still listed as ' + church.emblems.forerunner.licence);
