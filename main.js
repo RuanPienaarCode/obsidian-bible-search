@@ -628,6 +628,199 @@ async function writeIfAbsent(app, path, content) {
 	try { await app.vault.create(path, content); return true; } catch (e) { return false; }
 }
 
+/* ── merging marks ───────────────────────────────────────────────────────────
+ * marks.json is written by every open page, on every device that syncs the vault, so
+ * a page's copy is never the whole truth and never simply replaces the file. Each
+ * highlight, bookmark, highlight colour and note carries the time it last changed,
+ * and so does its removal; a save keeps, entry by entry, the later of the page's and
+ * the file's. This lives in the plugin because updating the plugin does not rebuild
+ * the page: a page from before this has to be protected too.
+ *
+ *   changed: { hl: {verse: ms}, bm: {verse: ms}, nt: {verse: ms}, sets: {id: ms} }
+ *
+ * An entry with a time in `changed` and no value was removed. A note carries its own
+ * time, `m`; its removal records the `m` of the note that was removed, so words
+ * written since, and not seen by whoever removed it, survive. */
+const MARK_KINDS = ["hl", "bm", "nt", "sets"];
+const VERSE_KEY = /^[0-9]{1,9}$/;
+const TIME_MAX = 8.64e15;
+const NOTE_JOIN = "\n\n— Also written on another device —\n";
+const markTime = (v) => (Number.isInteger(v) && v >= 0 && v <= TIME_MAX ? v : 0);
+const asObject = (v) => (v && typeof v === "object" && !Array.isArray(v) ? v : {});
+const hasOwn = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+
+// Throws unless the text is a marks file. An empty or cut-off one is what a sync in
+// progress looks like: read as "no marks", the next save would make that true.
+function parseMarks(text) {
+	const start = "restore it from your sync service or a backup, or delete it to start again";
+	const body = String(text).replace(/^\uFEFF/, "");
+	if (!body.trim()) throw new Error(`marks.json is empty — ${start}`);
+	let marks;
+	try { marks = JSON.parse(body); } catch (e) { throw new Error(`marks.json is damaged — ${start}`); }
+	if (!marks || typeof marks !== "object" || Array.isArray(marks)) throw new Error(`marks.json does not hold marks — ${start}`);
+	return marks;
+}
+
+// What `marks` says about every entry of one kind: key → { text, m, raw }, where a
+// removed entry has no text. Entries that make no sense are left out, and so are
+// never touched in the file.
+function markEntries(kind, marks) {
+	const out = new Map();
+	const values = asObject(marks)[kind];
+	const times = asObject(asObject(asObject(marks).changed)[kind]);
+	const known = (k) => k !== "__proto__" && (kind === "sets" || VERSE_KEY.test(k));
+	for (const k of Object.keys(times)) if (known(k)) out.set(k, { m: markTime(times[k]) });
+	const add = (k, text, raw) => {
+		if (!known(k) || !text) return;
+		const removed = out.get(k);
+		let m = removed ? removed.m : 0;
+		// Both a note and its removal: only a hand puts them there, so the note is meant.
+		if (kind === "nt") m = Math.max(markTime(asObject(raw).m), removed ? removed.m + 1 : 0);
+		out.set(k, { text, m, raw });
+	};
+	if (kind === "sets") {
+		const seen = new Set();
+		for (const v of Array.isArray(values) ? values : []) {
+			if (!v || typeof v.id !== "string" || !v.id || seen.has(v.id)) continue;
+			seen.add(v.id);
+			add(v.id, String(v.name || "Highlight") + "\0" + String(v.color || "").toLowerCase(), v);
+		}
+		return out;
+	}
+	for (const [k, v] of Object.entries(asObject(values))) {
+		if (kind === "hl") add(k, typeof v === "string" ? v : "", v);
+		else if (kind === "bm") add(k, v ? "1" : "", v);
+		else {
+			const t = typeof v === "string" ? v : asObject(v).t;
+			add(k, typeof t === "string" && t.trim() ? t : "", v);
+		}
+	}
+	return out;
+}
+
+// The same answer whichever side is asked: the later time; at equal times a removal,
+// then the value that sorts higher.
+function laterMark(a, b) {
+	if (!a || !b) return a || b;
+	if (a.m !== b.m) return a.m > b.m ? a : b;
+	if (!a.text || !b.text) return a.text ? b : a;
+	return b.text > a.text ? b : a;
+}
+
+/* The marks file after a page's copy is merged into it.
+ *   fileText  the file as it is now, or null when there is none
+ *   mine      the page's marks, each change already dated
+ *   base.nt   for a note with unsaved words: the note they started from, or null
+ *   base.seed what the page only started with — the device's own copy, the default
+ *             colours — which says nothing against a file that exists
+ * Returns fileText itself when nothing differs, so nothing is written. */
+function mergeMarks(fileText, mine, base) {
+	const file = fileText === null ? null : parseMarks(fileText);
+	const from = asObject(asObject(base).nt), seed = asObject(base).seed;
+	const all = {}, touched = {};
+	for (const kind of MARK_KINDS) {
+		const now = all[kind] = markEntries(kind, file), start = markEntries(kind, seed);
+		touched[kind] = new Set();
+		for (const [k, b] of markEntries(kind, mine)) {
+			const a = now.get(k), s = start.get(k);
+			if (file && b.text && s && s.text === b.text && s.m === b.m) continue;
+			let w = laterMark(a, b);
+			if (kind === "nt" && hasOwn(from, k) && a && a.text && b.text && a.text !== b.text) {
+				const began = asObject(from[k]);
+				if (began.t !== a.text || markTime(began.m) !== a.m) {
+					w = {
+						text: b.text + (began.t && a.text.startsWith(began.t) ? a.text.slice(began.t.length) : NOTE_JOIN + a.text),
+						m: Math.min(TIME_MAX, Math.max(a.m, b.m) + 1), raw: a.raw,
+					};
+				}
+			}
+			if (w === a) continue;
+			now.set(k, w);
+			touched[kind].add(k);
+		}
+	}
+	const putSet = (id, set) => { all.sets.set(id, set); touched.sets.add(id); };
+	const spare = [file, mine, seed].map((m) => markEntries("sets", m));
+	const edited = () => MARK_KINDS.some((kind) => touched[kind].size);
+	// A file with no colours at all gets the ones the page has been showing.
+	if (edited() && ![...all.sets.values()].some((x) => x.text)) {
+		for (const [id, x] of [...spare[1], ...spare[2]]) if (x.text && !all.sets.has(id)) putSet(id, x);
+	}
+	// A colour removed on one device while another was using it comes back with its verses.
+	for (const { text: id } of all.hl.values()) {
+		const have = id && all.sets.get(id);
+		if (!id || (have && have.text)) continue;
+		const found = spare.map((sets) => sets.get(id)).find((x) => x && x.text);
+		if (found) putSet(id, { ...found, m: have ? Math.min(TIME_MAX, have.m + 1) : found.m });
+	}
+	if (!edited()) return fileText === null ? JSON.stringify({ v: 1, sets: [], hl: {}, bm: {}, nt: {} }) : fileText;
+
+	const out = { v: 1, sets: [], hl: {}, bm: {}, nt: {}, ...file };
+	const changed = { ...asObject(out.changed) };
+	for (const kind of MARK_KINDS) {
+		if (!touched[kind].size) continue;
+		const times = { ...asObject(changed[kind]) };
+		const values = kind === "sets" ? (Array.isArray(out.sets) ? out.sets.slice() : []) : { ...asObject(out[kind]) };
+		for (const k of touched[kind]) {
+			const { text, m, raw } = all[kind].get(k);
+			if (kind === "sets") {
+				const i = values.findIndex((v) => v && v.id === k);
+				if (text) values.splice(i < 0 ? values.length : i, i < 0 ? 0 : 1, raw);
+				else if (i >= 0) values.splice(i, 1);
+			} else if (!text) delete values[k];
+			else values[k] = kind === "nt" ? { ...asObject(raw), t: text, m } : kind === "bm" ? 1 : text;
+			if (text && (kind === "nt" || !m)) delete times[k];
+			else times[k] = m;
+		}
+		out[kind] = values;
+		changed[kind] = times;
+		if (!Object.keys(times).length) delete changed[kind];
+	}
+	if (Object.keys(changed).length) out.changed = changed;
+	else delete out.changed;
+	const text = JSON.stringify(out);
+	if (text.length > MARKS_MAX) throw new Error("Marks file is too large to save");
+	return text;
+}
+
+/* A page from before marks were dated sends its whole copy with no times. Comparing
+ * it with what that page held before says what the reader changed; those entries are
+ * dated now and the rest keep the times they had. Also returns the notes that changed
+ * with what they were before, for mergeMarks' base.nt. */
+function dateMarks(marks, before, now) {
+	const out = { ...marks, nt: { ...asObject(marks.nt) }, changed: {} }, from = {};
+	for (const kind of MARK_KINDS) {
+		const was = markEntries(kind, before), is = markEntries(kind, marks);
+		const times = out.changed[kind] = {};
+		for (const [k, x] of is) {
+			const a = was.get(k);
+			const same = a && a.text === x.text;
+			const m = same ? a.m : Math.min(TIME_MAX, Math.max(kind === "nt" ? x.m : now, a ? a.m + 1 : 0));
+			if (kind !== "nt") { if (m || !same) times[k] = m; continue; }
+			out.nt[k] = { t: x.text, m };
+			if (!same) from[k] = a && a.text ? { t: a.text, m: a.m } : null;
+		}
+		for (const [k, a] of was) {
+			if (!is.has(k)) times[k] = !a.text || kind === "nt" ? a.m : Math.min(TIME_MAX, Math.max(now, a.m + 1));
+		}
+	}
+	return { marks: out, from };
+}
+
+/* What an old page holds straight after it reads its marks: the file, or the device's
+ * own copy when there is no file, through the page's own normalizeMarks() — so an
+ * entry that function drops is not mistaken for one the reader removed. */
+function oldPageMarks(win, file) {
+	if (typeof win.normalizeMarks !== "function") return null;
+	const local = !file && typeof win.readLocalMarks === "function" ? win.readLocalMarks() : null;
+	const marks = JSON.parse(JSON.stringify(win.normalizeMarks(file || local)));
+	if (!file) return { marks, seed: marks };
+	const inFile = markEntries("sets", file);
+	const shown = [...markEntries("sets", marks)].filter(([id, x]) => !inFile.has(id) || inFile.get(id).text !== x.text);
+	marks.changed = file.changed;
+	return { marks, seed: { sets: shown.map(([, x]) => x.raw), changed: file.changed } };
+}
+
 // Cheap non-cryptographic fingerprint (FNV-1a, 32-bit). Its only job is to answer
 // "is this file still byte-for-byte what we wrote, or has the user edited it?" —
 // it is not a tamper defence and must not be used as one.
@@ -2572,29 +2765,22 @@ class BibleSearchView extends ItemView {
 			   Absent file is not an error: it is what a vault looks like before the
 			   first highlight, and the page reads that as "nothing marked yet" rather
 			   than as a failure it should warn about. */
+			const held = { marks: null, seed: null };   // what an old page is known to hold
+			let saving = Promise.resolve();
 			win.bibleSearchLoadMarks = async () => {
 				const f = this.app.vault.getAbstractFileByPath(MARKS_PATH);
-				if (!(f instanceof TFile)) return null;
-				return new TextDecoder().decode(await this.app.vault.readBinary(f));
+				const text = f instanceof TFile ? new TextDecoder().decode(await this.app.vault.readBinary(f)) : null;
+				Object.assign(held, oldPageMarks(win, text === null ? null : parseMarks(text)));
+				return text;
 			};
-			win.bibleSearchSaveMarks = async (json) => {
-				if (typeof json !== "string") throw new Error("Marks must be serialised by the page");
-				// A ceiling rather than a target: the page debounces and writes the whole
-				// file, so a runaway loop there must not be able to fill the vault.
-				if (json.length > MARKS_MAX) throw new Error("Marks file is too large to save");
-				// Parsed, not trusted. The string is deliberately opaque to this end, so
-				// the one thing that CAN be checked is that it is JSON at all. Without
-				// this a page-side bug writes junk that bibleSearchLoadMarks hands back
-				// on the next open, normalizeMarks() refuses it, and the reader's whole
-				// mark set silently reads as empty — with the real marks already gone.
-				// Refusing the write keeps the last good file on disk instead.
-				try { JSON.parse(json); }
-				catch (e) { throw new Error("Marks were not serialisable JSON — nothing written"); }
-				const f = this.app.vault.getAbstractFileByPath(MARKS_PATH);
-				if (f instanceof TFile) { await this.app.vault.process(f, () => json); return; }
-				await ensureFolder(this.app, DATA_PATH);
-				await this.app.vault.create(MARKS_PATH, json);
+			// One at a time: each save is compared with what the one before it left.
+			win.bibleSearchSaveMarks = (json, base) => {
+				const save = saving.then(() => this.saveMarks(json, base, held));
+				saving = save.catch(() => { /* the page is told; the next save still runs */ });
+				return save;
 			};
+			// Tells the page it may hand over edits made before it had read the file.
+			win.bibleSearchSaveMarks.merges = true;
 
 			/* This runs on the iframe's load event, which fires AFTER the page's own
 			   script — so the page's boot-time loadMarks() has already looked for the
@@ -2649,6 +2835,47 @@ class BibleSearchView extends ItemView {
 			},
 			true
 		);
+	}
+
+	/* Merge a page's marks into the file and return the file's new text, which the page
+	 * then shows. `base` is what a current page sends along (see mergeMarks); a page
+	 * from before it existed sends only its marks and ignores the answer, so what it
+	 * holds is tracked here, in `held`, and moves on only once a save has succeeded. */
+	async saveMarks(json, base, held) {
+		if (typeof json !== "string") throw new Error("Marks must be serialised by the page");
+		// A ceiling rather than a target: a runaway loop in the page must not be able
+		// to fill the vault.
+		if (json.length > MARKS_MAX) throw new Error("Marks file is too large to save");
+		let mine, start;
+		try {
+			mine = JSON.parse(json);
+			start = typeof base === "string" ? JSON.parse(base) : null;
+		} catch (e) { throw new Error("Marks were not serialisable JSON — nothing written"); }
+		if (!mine || typeof mine !== "object" || Array.isArray(mine)) throw new Error("Marks were not a marks object — nothing written");
+		if (!start) {
+			const dated = held.marks ? dateMarks(mine, held.marks, Date.now()) : { marks: mine, from: {} };
+			mine = dated.marks;
+			start = { nt: dated.from, seed: held.seed };
+		}
+		const f = this.app.vault.getAbstractFileByPath(MARKS_PATH);
+		let text;
+		if (f instanceof TFile) {
+			// Inside the callback, so the merge is with what is on disk at the moment of
+			// writing. A throw in here writes nothing.
+			await this.app.vault.process(f, (now) => (text = mergeMarks(now, mine, start)));
+		} else {
+			text = mergeMarks(null, mine, start);
+			await ensureFolder(this.app, DATA_PATH);
+			await this.app.vault.create(MARKS_PATH, text);
+		}
+		if (typeof base !== "string") held.marks = mine;
+		return text;
+	}
+
+	// marks.json changed on disk: another pane saved, or a sync brought it in. A page
+	// without the hook is left alone — it cannot take new marks in while a note is open.
+	marksChanged() {
+		try { this.frame?.contentWindow?.bibleSearchMarksChanged?.(); } catch (e) { /* page gone — fine */ }
 	}
 
 	releaseBlob() {
@@ -3162,7 +3389,12 @@ class BibleSearchPlugin extends Plugin {
 		this.registerEvent(
 			this.app.vault.on("modify", (file) => {
 				if (file.path === normalizePath(this.settings.htmlPath)) this.refreshViews();
+				if (file.path === MARKS_PATH) this.marksChanged();
 			})
+		);
+		// A sync can bring marks.json in for the first time while a page is open.
+		this.registerEvent(
+			this.app.vault.on("create", (file) => { if (file.path === MARKS_PATH) this.marksChanged(); })
 		);
 
 		// Obsidian fires css-change when the theme flips — carry it into the iframe.
@@ -3180,6 +3412,7 @@ class BibleSearchPlugin extends Plugin {
 		// raw setTimeout, so it's ours to cancel — otherwise a pending tick can fire
 		// against views that are already gone.
 		clearTimeout(this._refreshTimer);
+		clearTimeout(this._marksTimer);
 		this.releaseHtmlBlob();
 		this._unloaded = true;   // an api object someone kept now answers false
 		this.stopSetup();
@@ -3415,6 +3648,16 @@ class BibleSearchPlugin extends Plugin {
 		}, 300);
 	}
 
+	// Debounced like refreshViews(): a sync can write a file in several steps.
+	marksChanged() {
+		clearTimeout(this._marksTimer);
+		this._marksTimer = setTimeout(() => {
+			for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE)) {
+				if (leaf.view instanceof BibleSearchView) leaf.view.marksChanged();
+			}
+		}, 300);
+	}
+
 	async loadSettings() {
 		this.settings = Object.assign({}, DEFAULT_SETTINGS, await this.loadData());
 	}
@@ -3459,7 +3702,7 @@ module.exports.__testables = {
 	MAPS_PACK_PATH, BASEMAP_PACK_PATH, MAP_PACK_FILES,
 	surveyTranslations, buildSearchIndex, importTranslation, writeIfAbsent,
 	isTranslationComplete, fetchJson, runSetupPipeline, computePending,
-	readVaultText, writeVaultText,
+	readVaultText, writeVaultText, mergeMarks,
 };
 
 /* nosourcemap */
