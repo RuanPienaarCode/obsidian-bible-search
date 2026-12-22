@@ -74,11 +74,36 @@ wizard, after a warning.
 
 ## Syncing highlights and notes
 
-Highlights, bookmarks and the notes you write on verses are kept in one JSON file in your
-vault, `Bible/search-data/marks.json`. [Obsidian Sync](https://help.obsidian.md/sync/settings)
-does not sync that kind of file unless **Sync all other types** is turned on, under
-**Settings → Sync → Selective sync**. Turn it on on each device: the setting does not
-carry over.
+Highlights, bookmarks and the notes you write on verses are kept in your vault as JSON
+files, inside `Bible/search-data/`:
+
+- `marks.json` holds everything.
+- The `marks` folder holds one small file per device, with the changes made on that device.
+
+A sync service may replace `marks.json` with the copy from another device. The files in the
+`marks` folder put back what that would have lost, the next time you open Bible Search. If
+you write a note on the same verse on two devices before they have synced, both notes are
+kept, one under the other, for you to tidy.
+
+[Obsidian Sync](https://help.obsidian.md/sync/settings) does not sync these files unless
+**Sync all other types** is turned on, under **Settings → Sync → Selective sync**. Turn it
+on on each device: the setting does not carry over.
+
+Good to know:
+
+- **Keep the `marks` folder**, including files from devices you no longer use. Their marks
+  may be nowhere else.
+- **Delete a note in Bible Search**, not in the files. A note taken out of `marks.json` by
+  hand comes back.
+- **Update the plugin on every device.** On version 1.2.0, a note you delete can come back
+  and a changed highlight can be overruled. Notes written with an older version can still
+  be lost in a sync.
+- **If `marks.json` is missing**, wait for your sync service to bring it. Bible Search does
+  not make a new one while it can see another device's file, and shows what the `marks`
+  folder has. If it is lost for good, restore it from a backup. Without a backup, save a
+  file with that name containing only `{}` and open Bible Search: it is filled from the
+  `marks` folder. Marks from before that folder existed need the backup.
+- **To start again with no marks**, delete both `marks.json` and the `marks` folder.
 
 ## Opening a passage from elsewhere
 
