@@ -72,6 +72,14 @@ wizard, after a warning.
 - `Bible Search: Rebuild search index` — after editing vault content
 - `Bible Search: Run setup wizard` — add translations, move the page
 
+## Syncing highlights and notes
+
+Highlights, bookmarks and the notes you write on verses are kept in one JSON file in your
+vault, `Bible/search-data/marks.json`. [Obsidian Sync](https://help.obsidian.md/sync/settings)
+does not sync that kind of file unless **Sync all other types** is turned on, under
+**Settings → Sync → Selective sync**. Turn it on on each device: the setting does not
+carry over.
+
 ## Opening a passage from elsewhere
 
 Two supported ways in. Both open the passage in the reader, and both read the reference
