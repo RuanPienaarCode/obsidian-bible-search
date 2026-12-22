@@ -13,12 +13,20 @@ const obsidianStubs = {
   },
 };
 
-async function makeDevice(mod, H, file, others = {}) {
+/* `storage` is the device's own browser storage, where the plugin keeps the name of its
+   marks file: see storage(). Without it the plugin uses whatever the test runs in. */
+async function makeDevice(mod, H, file, others = {}, storage) {
   const vault = H.makeVault(file === undefined ? { ...others } : { ...others, [MARKS]: file });
   const leaves = [];
   const plugin = new mod();
   plugin.app = { vault, workspace: { getLeavesOfType: () => leaves, on() {}, onLayoutReady() {} } };
   await plugin.onload();
+  if (storage && plugin.marksFiles) {
+    const was = window.localStorage;
+    window.localStorage = storage;
+    plugin.marksFiles.deviceName();
+    window.localStorage = was;
+  }
   return {
     vault, plugin,
     // A pane showing `iframe`, wired as the plugin wires it when a page has loaded.
@@ -36,4 +44,8 @@ async function makeDevice(mod, H, file, others = {}) {
     writes: () => vault._writes.length,
   };
 }
-module.exports = { makeDevice, obsidianStubs, MARKS };
+const storage = (name) => {
+  const held = new Map(name ? [['bible-search-device', name]] : []);
+  return { getItem: (k) => (held.has(k) ? held.get(k) : null), setItem: (k, v) => { held.set(k, String(v)); } };
+};
+module.exports = { makeDevice, storage, obsidianStubs, MARKS };

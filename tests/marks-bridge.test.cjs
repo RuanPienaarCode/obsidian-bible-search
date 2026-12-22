@@ -104,16 +104,16 @@ test('old-page-failed-save-then-retry', async () => {
   page.marks.nt[X] = { t: 'Start of mine', m: Date.now() };
   delete page.marks.hl[V];
   delete page.marks.bm[W];
-  const process = d.vault.process;
-  d.vault.process = async () => { throw new Error('disk full'); };
+  const { process, create } = d.vault;
+  d.vault.process = d.vault.create = async () => { throw new Error('disk full'); };
   t.eq(await failure(page.save()), 'disk full', 'the page hears that it failed');
-  d.vault.process = process;
+  Object.assign(d.vault, { process, create });
   t.eq(d.marks().hl, { [V]: 's1' }, 'nothing was written');
   const now = d.marks();
   now.nt[X] = { t: 'Start and theirs', m: 9 };
   d.sync(now);
   t.eq(await failure(page.save()), null, 'the next save runs');
-  t.eq(d.marks().nt[X].t, 'Start of mine and theirs', 'and still knows which words were unsaved');
+  t.eq(d.marks().nt[X].t, 'Start of mine\n\n— Also written on another device —\nStart and theirs', 'and still knows which words were unsaved');
   t.eq([d.marks().hl, d.marks().bm], [{}, {}], 'and still knows what was removed');
 });
 test('local-copy-does-not-beat-late-file', async () => {
@@ -139,8 +139,10 @@ test('damaged-file-is-never-read-as-empty', async () => {
     d.sync(bad);
     t.ok(/marks\.json/.test(await failure(page.win.bibleSearchLoadMarks())), 'reading reports it, so the page stops saving');
     page.marks.hl[W] = 's1';
-    t.ok(await failure(page.save()), 'a save is refused');
-    t.eq(d.text(), bad, 'and nothing is written');
+    t.eq(await failure(page.save()), null, 'a save goes into the device’s own file');
+    t.eq(d.text(), bad, 'and marks.json is left alone');
+    const own = [...d.vault._store.keys()].find((p) => p.startsWith('Bible/search-data/marks/') && p.endsWith('.json'));
+    t.eq(JSON.parse(d.vault._store.get(own)).hl[W], 's1', 'where the mark is');
   }
 });
 test('byte-order-mark-does-not-reach-the-page', async () => {

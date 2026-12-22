@@ -74,11 +74,52 @@ wizard, after a warning.
 
 ## Syncing highlights and notes
 
-Highlights, bookmarks and the notes you write on verses are kept in one JSON file in your
-vault, `Bible/search-data/marks.json`. [Obsidian Sync](https://help.obsidian.md/sync/settings)
-does not sync that kind of file unless **Sync all other types** is turned on, under
-**Settings → Sync → Selective sync**. Turn it on on each device: the setting does not
-carry over.
+Highlights, bookmarks and the notes you write on verses are kept in your vault as JSON
+files, inside `Bible/search-data/`:
+
+- `marks.json` holds everything.
+- The `marks` folder holds one small file per device, with the changes made on that device.
+
+A sync service may replace `marks.json` with the copy from another device. The files in the
+`marks` folder put back what that would have lost, the next time you open Bible Search.
+
+If you write a note on the same verse on two devices before they have synced, both are kept,
+one under the other, with the line “— Also written on another device —” between them. The
+same happens when you write one before `marks.json` has reached a new device. Tidy the text
+or delete what you do not need, and that is what all devices show from then on.
+
+[Obsidian Sync](https://help.obsidian.md/sync/settings) does not sync these files unless
+**Sync all other types** is turned on, under **Settings → Sync → Selective sync**. Turn it
+on on each device: the setting does not carry over.
+
+Good to know:
+
+- **Keep the `marks` folder**, including files from devices you no longer use. Their marks
+  may be nowhere else.
+- **Delete notes, highlights and bookmarks in Bible Search**, not in the files. Taken out
+  of `marks.json` by hand, they can come back.
+- **Let every device finish syncing, then update the plugin on all of them.** Older versions
+  do not know the `marks` folder. While one is still in use:
+  - On 1.2.0 or 1.3.0, editing a note before `marks.json` has caught up loses the text that
+    device did not show, for good.
+  - A note made on 1.3.0 can be lost when an old `marks.json` replaces the new one and no
+    page is open that still shows it.
+  - A mark removed on 1.2.0 can come back from a page that is open on another device.
+- **If `marks.json` is missing**, wait for your sync service to bring it. Bible Search shows
+  what the `marks` folder has, and does not make a new `marks.json` while that folder has a
+  file from before or from another device. If it is lost for good, restore it from a backup.
+  Without a backup, save a file with that name containing only `{}` and open Bible Search: it
+  is filled from the `marks` folder. Marks from before that folder existed need the backup.
+- **On a new device, let your vault finish syncing before you mark anything.** When neither
+  `marks.json` nor the `marks` folder has arrived, your first mark makes a small new
+  `marks.json`, which your sync service may take for the latest one.
+- **A deleted note can come back** when an old `marks.json` that still has it arrives. Delete
+  it again in this version, and it stays away.
+- **Set the clock right on every device.** Of a note only `marks.json` has and one written
+  before it arrived, the first is shown alone when its time is later.
+- **Two devices set up from one backup** may share a file in the `marks` folder. A sync can
+  then lose marks made on one of them.
+- **To start again with no marks**, delete both `marks.json` and the `marks` folder.
 
 ## Opening a passage from elsewhere
 

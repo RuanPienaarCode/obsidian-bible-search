@@ -62,10 +62,10 @@ test('typing-while-file-changes', async () => {
   p.type('Start of mine');
   ta.setSelectionRange(3, 3);
   d.sync(marks({ nt: { [V1]: { t: 'Start and theirs', m: 9 } } }));
-  await until(() => /theirs/.test(ta.value), 'their addition arrives');
-  eq(ta.value, 'Start of mine and theirs', 'after the words being typed');
+  await until(() => /theirs/.test(ta.value), 'their version arrives');
+  eq(ta.value, 'Start of mine\n\n— Also written on another device —\nStart and theirs', 'after the words being typed, with the line between them');
   eq([ta.selectionStart, p.notes.box() === ta], [3, true], 'the cursor stays, in the same field');
-  await until(() => d.marks().nt[V1].t === 'Start of mine and theirs', 'and the file has both');
+  await until(() => d.marks().nt[V1].t === 'Start of mine\n\n— Also written on another device —\nStart and theirs', 'and the file has both');
 });
 test('typing-with-an-input-method-is-not-disturbed', async () => {
   const d = await device(marks()), p = await pane(d);
@@ -137,14 +137,14 @@ test('re-add-during-save-then-older-file', async () => {
 test('failed-save-does-not-beat-later-change', async () => {
   const d = await device(marks()), p = await pane(d);
   await p.notes(1);
-  const process = d.vault.process;
-  d.vault.process = async () => { throw new Error('disk full'); };
+  const { process, create } = d.vault;
+  d.vault.process = d.vault.create = async () => { throw new Error('disk full'); };
   p.swatch('s1');
   await until(() => /disk full/.test(p.said()), 'the reader is told');
   await sleep(20);
   const later = Date.now();
   await sleep(20);
-  d.vault.process = process;
+  Object.assign(d.vault, { process, create });
   d.sync(marks({ hl: { [V1]: 's2' }, changed: { hl: { [V1]: later } } }));
   await until(() => p.marks().hl[V1] === 's2', 'the later change from the other device stands');
   eq(d.marks().hl[V1], 's2', 'in the file too');
@@ -242,6 +242,46 @@ test('new-colours-made-in-two-panes-stay-two', async () => {
   const m = d.marks(), nameOf = (k) => m.sets.find((s) => s.id === m.hl[k]).name;
   eq([nameOf(V1), nameOf(V2)], ['Promises', 'Commands'], 'each on its own verse');
 });
+test('another-devices-file-arrives-while-the-page-is-open', async () => {
+  const d = await device(marks()), p = await pane(d);
+  await p.notes(1);
+  p.type('mine'); p.blur();
+  await until(() => ownFile(d).nt[V1].t === 'mine', 'the note is in this device’s own file');
+  d.vault._external(PHONE, phoneNote(V1, 'phone', 5));
+  await until(() => p.notes.box().value === 'mine' + JOIN + 'phone', 'the field shows both notes');
+  p.type('mine and phone, tidied'); p.blur();
+  await until(() => d.marks().nt[V1].t === 'mine and phone, tidied', 'tidied by the reader');
+  const again = await pane(d);
+  eq(again.marks().nt[V1].t, 'mine and phone, tidied', 'it stays tidy when opened again');
+  const n = d.writes();
+  await sleep(900);
+  eq(d.writes(), n, 'and nobody keeps writing');
+});
+test('marks-file-cannot-be-written-for-a-while', async () => {
+  const d = await device(marks()), p = await pane(d);
+  await p.notes(1);
+  const process = d.vault.process;
+  d.vault.process = async (f, fn) => { if (f.path === 'Bible/search-data/marks.json') throw new Error('disk full'); return process(f, fn); };
+  p.type('mine'); p.blur();
+  await until(() => p.said() === 'Saved', 'the note is saved');
+  eq([ownFile(d).nt[V1].t, d.marks().nt[V1]], ['mine', undefined], 'in this device’s own file');
+  d.vault.process = process;
+  p.type('mine, longer'); p.blur();
+  await until(() => d.marks().nt[V1] && p.said() === 'Saved', 'then it can');
+  eq([d.marks().nt[V1].t, p.notes.box().value], ['mine, longer', 'mine, longer'], 'and the words are there once');
+});
+test('marks-file-missing-but-another-devices-file-is-here', async () => {
+  const d = await device(undefined, { [PHONE]: phoneNote(V1, 'phone', 5) }), p = await pane(d);
+  eq([p.marks().nt[V1].t, d.text()], ['phone', undefined], 'the note is shown, and no marks.json is made');
+  await p.notes(2);
+  p.swatch('s1');
+  await until(() => ownFile(d).hl[V2] === 's1', 'a highlight goes to this device’s own file');
+  await sleep(100);
+  eq(d.text(), undefined, 'still no marks.json');
+  d.sync(marks({ hl: { [V3]: 's2' }, nt: { [V3]: { t: 'old', m: 1 } } }));
+  await until(() => p.marks().hl[V3] === 's2' && d.marks().hl[V2] === 's1', 'when the full one arrives, both are there');
+  eq([Object.keys(d.marks().nt).sort(), d.marks().hl], [[V1, V3].map(String), { [V2]: 's1', [V3]: 's2' }], 'nothing is lost');
+});
 
 /* The browser's side: a `require` for the plugin and helpers, then panes. */
 function toolkit() {
@@ -271,7 +311,11 @@ function toolkit() {
     for (let i = 0; i < 150; i++) { let v; try { v = fn(); } catch (e) { v = false; } if (v) return ok(true); await sleep(20); }
     ok(false, 'never happened: ' + what);
   };
-  window.device = (file) => D.makeDevice(mod, H, file === undefined || typeof file === 'string' ? file : JSON.stringify(file), { 'Bible/search-data/bd-KJV.json': SIDECAR });
+  window.device = (file, others) => D.makeDevice(mod, H, file === undefined || typeof file === 'string' ? file : JSON.stringify(file), { 'Bible/search-data/bd-KJV.json': SIDECAR, ...others });
+  // Another device's file, holding a note on one verse, and this device's own.
+  Object.assign(window, { PHONE: 'Bible/search-data/marks/phone00000.json', JOIN: '\n\n— Also written on another device —\n' });
+  window.phoneNote = (k, t, m) => JSON.stringify({ v: 1, sets: [], hl: {}, bm: {}, nt: { [k]: { t, m } }, changed: {}, saw: { [k]: {} } });
+  window.ownFile = (d) => JSON.parse(d.vault._store.get('Bible/search-data/marks/' + localStorage.getItem('bible-search-device') + '.json'));
   // Holds up the next writes until released, as a slow disk does.
   window.hold = (d) => {
     const process = d.vault.process;
@@ -318,7 +362,7 @@ function toolkit() {
   const served = {
     '/': ['text/html', '<!doctype html><meta charset="utf-8"><body>'],
     '/page.html': ['text/html', vault._store.get('Bible Search.html')],
-    '/main.js': ['text/javascript', at('../main.js')],
+    '/main.js': ['text/javascript', process.env.BIBLE_SEARCH_MAIN ? fs.readFileSync(process.env.BIBLE_SEARCH_MAIN, 'utf8') : at('../main.js')],
     '/harness.cjs': ['text/javascript', at('helpers/harness.cjs')],
     '/device.cjs': ['text/javascript', at('helpers/device.cjs')],
   };

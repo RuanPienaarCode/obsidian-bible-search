@@ -42,9 +42,9 @@ test('combined-note-keeps-both-unsaved-texts', () => {
   const began = { nt: { [V]: { t: 'Start', m: 1 } } };
   const first = merge(note('Start', 1), note('Start, then one', 10), began);
   const second = merge(first, note('Start, then two', 12), began);
-  t.eq(second.nt[V].t, 'Start, then two, then one', 'an addition follows this page’s words');
+  t.eq(second.nt[V].t, 'Start, then two\n\n— Also written on another device —\nStart, then one', 'two versions of a note have the line between them');
   const other = merge(note('Quite different', 11), note('Start, then two', 12), began);
-  t.ok(/^Start, then two\n\n— Also written on another device —\nQuite different$/.test(other.nt[V].t), 'otherwise both texts are kept');
+  t.ok(/^Start, then two\n\n— Also written on another device —\nQuite different$/.test(other.nt[V].t), 'however they began');
   t.ok(second.nt[V].m > 12, 'dated after both');
   for (const page of [first, second]) t.eq(merge(second, page), second, 'and it stops changing');
 });
