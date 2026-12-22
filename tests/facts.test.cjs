@@ -64,7 +64,7 @@ const FACTS = [
   ['the dictionary credit on a word card', wordCard, [/Strong's Hebrew and Greek dictionaries/, /public domain/, /Open Scriptures/], []],
   ['the dictionary credit in the plugin README', plugin('README.md'), [/Strong's Hebrew and Greek dictionaries/, /github\.com\/openscriptures\/strongs/], []],
   ['the dictionary credit in the vault README', vault('README.md'), [/Strong's Hebrew and Greek dictionaries/, /github\.com\/openscriptures\/strongs/], []],
-  ['emblems that may be trademarks', emblemNote, [/Adventist/, /Mennonite/, /Hussite/, /may be trademarks/, /not as any claim of endorsement/], [/emblems are public-domain/]],
+  ['emblems that may be trademarks', emblemNote, [/Adventist/, /Mennonite/, /Hussite/, /may be trademarks/, /not as any claim of endorsement/], [/emblems are public-domain/, /United Methodist/]],
 ];
 
 const cases = FACTS.map(([name, raw, there, gone]) => [name, () => {
