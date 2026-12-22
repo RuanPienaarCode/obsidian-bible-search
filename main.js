@@ -2048,6 +2048,19 @@ async function downloadOnThisDayPack(app, stop, settings, update, check) {
 	return days.length;
 }
 
+/* Which branches of the tree have a note in this vault: { "<branch id>": "<note title>" }.
+ * The packs are shared, so they name no notes; the Node build writes this file from the
+ * vault's own source. Same rules as withNoteLinks() in Bible/build-bible-search.js. */
+const CHURCHHISTORY_LINKS_PATH = `${DATA_PATH}/cn.json`;
+function withNoteLinks(tree, links) {
+	if (!links || typeof links !== "object" || Array.isArray(links)) return tree;
+	const noteOf = (n) => (Object.prototype.hasOwnProperty.call(links, n.id) ? links[n.id] : null);
+	return { ...tree, nodes: tree.nodes.map((n) => {
+		const note = noteOf(n);
+		return note && typeof note === "string" ? { ...n, note } : n;
+	}) };
+}
+
 /* Vault-API twin of the Node builder's `cd` payload. The denominational family
  * tree is one finished { eras, families, nodes } object — the downloaded pack
  * (Bible/church-history.json) or, in a dev or scripture-vault checkout, the
@@ -2057,14 +2070,20 @@ async function downloadOnThisDayPack(app, stop, settings, update, check) {
  * yields null → no `cd` payload → the tab hides. No network. */
 const chShapeOk = (d) => !!(d && Array.isArray(d.eras) && Array.isArray(d.families) &&
 	Array.isArray(d.nodes) && d.nodes.length);
-async function buildChurchHistoryFromVault(app) {
+async function buildChurchHistoryFromVault(app, unread) {
 	if (!hasVaultIndex(app)) return null;
+	let links = null;
+	try { links = JSON.parse(await readVaultText(app, normalizePath(CHURCHHISTORY_LINKS_PATH)) || "null"); }
+	catch (e) {
+		console.warn("Bible Search: Church History note links unreadable —", e.message);
+		unread?.push(CHURCHHISTORY_LINKS_PATH);
+	}
 	for (const p of [CHURCHHISTORY_PACK_PATH, "data/church-history.json"]) {
 		try {
 			const text = await readVaultText(app, normalizePath(p));
 			if (text !== null) {
 				const pack = JSON.parse(text);
-				if (chShapeOk(pack)) return pack;
+				if (chShapeOk(pack)) return withNoteLinks(pack, links);
 			}
 		} catch (e) {
 			console.warn(`Bible Search: Church History pack unreadable at ${p} —`, e.message);
@@ -2629,7 +2648,8 @@ async function buildSearchIndex(app, htmlPath, onProgress, layers, stop, setting
 	const LEX_N = LEXICON ? LEXICON.n : 0;
 	const ONTHISDAY = on("onthisday") ? await buildOnThisDayFromVault(app) : {};
 	const OTD_DAYS = Object.keys(ONTHISDAY).length;
-	const CHURCHHISTORY = on("churchhistory") ? await buildChurchHistoryFromVault(app) : null;
+	const unread = [];   // files left out because they could not be read
+	const CHURCHHISTORY = on("churchhistory") ? await buildChurchHistoryFromVault(app, unread) : null;
 	const CH_NODES = CHURCHHISTORY ? CHURCHHISTORY.nodes.length : 0;
 
 	// Payload emission — identical to the Node builder (see its comments for why).
@@ -2834,7 +2854,7 @@ async function buildSearchIndex(app, htmlPath, onProgress, layers, stop, setting
 		translations, verses, bytes: html.length,
 		articles: ARTICLES.length, topics: TOPICS.length,
 		faq: FAQ.length, prayers: PRAYERS.length, history: HISTORY.length, onthisday: OTD_DAYS,
-		churchhistory: CH_NODES,
+		churchhistory: CH_NODES, unread,
 	};
 }
 
@@ -4585,7 +4605,8 @@ class BibleSearchPlugin extends Plugin {
 			}
 			this._packStates = null;
 			checkStop(stop);
-			await buildSearchIndex(this.app, this.settings.htmlPath, say, this.settings.layers, stop, this.settings);
+			const built = await buildSearchIndex(this.app, this.settings.htmlPath, say, this.settings.layers, stop, this.settings);
+			if (built.unread.length) notes.push(`The Church History note links were left out, because ${andList(built.unread)} can’t be read. It may still be syncing. “Rebuild search index” adds them later.`);
 			await this.saveSettings();
 			this.refreshViews();
 			return { done: true, message: [failed ? "The page was updated, but not every extra." : "Bible Search is up to date."].concat(notes).join(" ") };
