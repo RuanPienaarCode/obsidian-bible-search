@@ -245,6 +245,91 @@ test('one-changed-file-among-old-ones-keeps-the-extra', async () => {
   p.settings.packs = { [a.path]: T.PINNED_SHA256[a.rel], [b.path]: await T.sha256Hex(bytes('mine')) };
   t.eq((await p.packStates()).places, 'edited', 'the changed file is noticed');
 });
+/* The smallest file each extra accepts. */
+const land = { land: [], lakes: [], rivers: [] }, spot = { n: 'a', lat: 1, lon: 1 };
+const PACKS = Object.fromEntries(Object.entries({
+  'places-map': { v: {}, p: Array.from({ length: 101 }, () => ['a', 1, 1, 0, 0]) },
+  basemap: { w: 1, h: 1, p: [1, 1, 1], ...land }, 'basemap-world': { w: 1, h: 1, p: [1, 1, 1], ...land },
+  journeys: { j: [{ name: 'a', stops: [spot, spot] }] }, 'history-map': { ch: [], otd: [] }, allotments: { a: [{ tribe: 'a', ch: 1, points: [spot] }] },
+  lexicon: Array.from({ length: 1001 }, (_, i) => ['G' + i, '', '', '', '', '', '', '']),
+  plates: { plates: [0, 1].map((i) => ({ i, title: 'a', w: 1, h: 1, books: [] })) },
+  'plate-0': { mime: 'image/webp', data: 'A'.repeat(600) }, 'plate-1': { mime: 'image/webp', data: 'C'.repeat(600) },
+  'church-history': { eras: [], families: [], nodes: [{}] },
+}).map(([name, v]) => [`data/${name}.json`, JSON.stringify(v)]));
+const packFiles = (key) => T.EXTRA_PACKS.find((x) => x.key === key).files();
+for (const [key, label, at, rel] of [
+  ['places', 'Download pack', T.MAPS_PACK_PATH, 'data/places-map.json'],
+  ['places', 'Download pack', 'Bible/search-data/hm.json', 'data/history-map.json'],
+  ['words', 'Download pack', T.LEXICON_PACK_PATH, 'data/lexicon.json'],
+  ['plates', 'Download plates', T.platePartPath(1), 'data/plate-1.json'],
+]) {
+  test(`first-download-warns-before-replacing-a-changed-${rel.slice(5, -5)}`, async () => {
+    const { p, read } = await vaultFrom({ files: { [at]: 'mine' }, settings: { templateTag: T.VAULT_TAG } });
+    await serve({ ...served, ...PACKS });
+    await wizard(p, 'connect', 'extras');
+    const named = settings.filter((x) => x.buttons.some((b) => b.label === label) && T.CONTENT_LAYERS.some((l) => l.label === x.name && l.key === (key === 'plates' ? 'places' : key)));
+    t.eq(named.length, 1, 'the download is offered');
+    const [setting] = named, press = (l) => setting.buttons.find((b) => b.label === l).click();
+    await press(label);
+    t.eq([read(at), asked.length], ['mine', 0], 'the first press only warns');
+    t.ok(/lost/.test(setting.desc), setting.desc);
+    await press('Replace my version');
+    t.eq(read(at), PACKS[rel], 'the second replaces it');
+  });
+}
+test('a-first-download-beside-untouched-files-does-not-warn', async () => {
+  const { p, read } = await vaultFrom({ files: { [T.MAPS_PACK_PATH]: PACKS['data/places-map.json'] }, settings: { templateTag: T.VAULT_TAG } });
+  await serve({ ...served, ...PACKS });
+  await p.installPack(T.EXTRA_PACKS.find((x) => x.key === 'places'));
+  t.eq(read(T.BASEMAP_PACK_PATH), PACKS['data/basemap.json'], 'the missing file arrives');
+});
+// Runs `act` when the file is asked for: the reader, or a sync, at work during the update.
+const during = (rel, act) => { const text = served[rel]; Object.defineProperty(served, rel, { enumerable: true, get: () => { act(); return text; } }); };
+test('a-file-changed-while-the-update-runs-is-kept-and-named', async () => {
+  const hm = 'Bible/search-data/hm.json', otd = T.ONTHISDAY_PACK_PATH, maps = packFiles('places');
+  const old = Object.fromEntries(maps.map((f) => [f.path, 'old ' + f.rel]));
+  const records = Object.fromEntries(await Promise.all(Object.entries({ ...old, [otd]: day('old') }).map(async ([f, text]) => [f, await T.sha256Hex(bytes(text))])));
+  for (const [when, at, name] of [[OTD, hm, 'Maps'], [OTD, otd, 'On This Day'], ['data/allotments.json', hm, 'Maps']]) {
+    const { vault, p, read } = await vaultFrom({ files: { ...old, [otd]: day('old') }, settings: { templateTag: T.VAULT_TAG, packs: { ...records } } });
+    await serve({ ...served, ...PACKS });
+    during(when, () => vault._external(at, 'mine'));
+    await (await view(p)).press();
+    t.eq(read(at), 'mine', `${at}, changed while ${when} is fetched, is kept`);
+    t.ok(notices.some((m) => m.includes(name + ' was kept')), 'and named: ' + notices.join('|'));
+    if (at === hm) t.eq([read(T.MAPS_PACK_PATH), read(otd)], ['old data/places-map.json', day('new')], 'the rest of Maps waits too, and the other extra is updated');
+  }
+});
+test('a-plate-changed-while-the-update-runs-is-kept', async () => {
+  const files = packFiles('plates').slice(0, 3), old = Object.fromEntries(files.map((f) => [f.path, 'old']));
+  const { vault, p, read } = await vaultFrom({ files: old, settings: { templateTag: T.VAULT_TAG, packs: Object.fromEntries(await Promise.all(files.map(async (f) => [f.path, await T.sha256Hex(bytes('old'))]))) } });
+  await serve({ ...served, ...PACKS });
+  during('data/plate-1.json', () => vault._external(T.platePartPath(1), 'mine'));
+  await (await view(p)).press();
+  t.eq(read(T.platePartPath(1)), 'mine', 'it is kept');
+  t.ok(notices.some((m) => /Atlas plates was kept/.test(m)), notices.join('|'));
+});
+test('an-extra-that-cannot-be-read-is-named-by-the-update', async () => {
+  const ch = T.CHURCHHISTORY_PACK_PATH, otd = T.ONTHISDAY_PACK_PATH;
+  const { vault, p, read } = await vaultFrom({ files: { [ch]: 'old', [otd]: day('old') }, settings: { templateTag: T.VAULT_TAG, packs: { [ch]: await T.sha256Hex(bytes('old')), [otd]: await T.sha256Hex(bytes(day('old'))) } } });
+  await serve({ ...served, ...PACKS });
+  const readBinary = vault.readBinary;
+  vault.readBinary = async function (f) { if (f.path === ch) throw new Error('still syncing'); return readBinary.call(this, f); };
+  await (await view(p)).press();
+  t.eq([read(ch), read(otd)], ['old', day('new')], 'it is left alone, the other is updated');
+  t.ok(notices.some((m) => /Church History was not updated, because it can’t be read yet/.test(m)), notices.join('|'));
+  t.ok(!notices.some((m) => /up to date/.test(m)), 'and nothing says all is up to date');
+  vault.readBinary = readBinary;
+  t.ok(/Church History/.test((await view(p)).text()), 'it is offered again once it can be read');
+});
+test('prayers-that-cannot-be-read-are-named-by-the-update', async () => {
+  const note = 'Prayers/Monastic/Day by Day.md';   // one of the published prayers, from before there was a record
+  const { vault, p, read } = await vaultFrom({ files: { [note]: 'mine' }, settings: { templateTag: 'v1.2.40', layers: { prayers: false } } });
+  const cachedRead = vault.cachedRead;
+  vault.cachedRead = async function (f) { if (f.path === note) throw new Error('still syncing'); return cachedRead.call(this, f); };
+  await (await view(p)).press();
+  t.eq(read(note), 'mine', 'it is left alone');
+  t.ok(notices.some((m) => /Prayers was not updated/.test(m)), notices.join('|'));
+});
 test('no-second-build-while-setup-is-downloading', async () => {
   const { p, page } = await vaultFrom(), before = page();
   const v = await view(p);
@@ -288,6 +373,7 @@ test('plates-fetch-only-what-changed', async () => {
   const index = (title) => JSON.stringify({ plates: [0, 1].map((i) => ({ i, title, w: 1, h: 1, books: [] })) });
   const { p, read } = await vaultFrom({ files: { [T.PLATES_INDEX_PATH]: index('old'), [P(0)]: plate('A'), [P(1)]: plate('B') } });
   await serve({ ...served, 'data/plates.json': index('new'), 'data/plate-0.json': plate('A'), 'data/plate-1.json': plate('C') });
+  p.settings.packs = { [T.PLATES_INDEX_PATH]: await T.sha256Hex(bytes(index('old'))), [P(1)]: await T.sha256Hex(bytes(plate('B'))) };
   await p.installPack(T.EXTRA_PACKS.find((x) => x.key === 'plates'), { kept: 0 });
   t.eq(asked, ['data/plates.json', 'data/plate-1.json'], 'the unchanged plate is not fetched again');
   t.eq(read(P(1)), plate('C'), 'the changed one is');
