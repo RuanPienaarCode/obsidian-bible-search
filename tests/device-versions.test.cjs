@@ -3,8 +3,9 @@
 
    The older versions are the real main.js files, read out of this repository's history:
      1.2.0   the release tag
-     1.2.1   commit b693f72. That number was never released; the marks code there is what
-             1.3.0 ships, and it is the version just before the device files
+     1.2.1   commit 1ef0525. That number was never released: it stands for the version
+             just before the device files. 1.3.0 ships that commit with new pins and a
+             version number, and nothing else changed
    Without that history the test FAILS: see older() in helpers/marks.cjs. */
 const H = require('./helpers/harness.cjs');
 const D = require('./helpers/device.cjs');
@@ -17,7 +18,7 @@ const t = H.counter();
 const cases = [];
 const test = (name, fn) => cases.push([name, () => fn()]);
 let v120, v121;
-try { v120 = M.older('1.2.0'); v121 = M.older('b693f72'); } catch (e) { console.error(e.message); process.exit(1); }
+try { v120 = M.older('1.2.0'); v121 = M.older('1ef0525'); } catch (e) { console.error(e.message); process.exit(1); }
 
 const V = '43003016', W = '1001001', X = '45008028', Y = '66022021', OLD = '19023001';
 const [A, B] = ['aaaaaaaaaa', 'bbbbbbbbbb'];
