@@ -1,8 +1,9 @@
 'use strict';
 /* Guard: saves that fail at random lose, hide or glue no note. Three devices with the
    real plugin and up to two panes each, clocks that are wrong, a sync that replaces
-   marks.json whole, device files that come late, and writes of marks.json, of the
-   device's own file or of both that fail, once or several times in a row.
+   marks.json whole or takes it away, device files that come late, restarts, and writes
+   of marks.json, of the device's own file or of both that fail, once or several times
+   in a row.
 
      node tests/device-random.test.cjs                    a fixed set of runs
      node tests/device-random.test.cjs older 123          one run, with its steps
@@ -11,15 +12,19 @@
    What must hold, once every device has everything:
      kept    a note whose save succeeded is shown whole, unless somebody who had seen it
              changed or deleted it
+     shown   a note is there on a page opened right after its save
      whole   what is shown is made of whole notes somebody wrote, with the usual line
              between them
      same    all devices show the same, and stop writing
    A change that is undone before it was ever saved is no change: the note is the one it
    was. Two rules of the merge are allowed for, each by an exact condition, and counted:
-     clock   a removal beats a note when its time is not earlier, and neither of the two
-             was made with sight of the other
+     clock   a removal beats a note with the very words it removed when its time is not
+             earlier, and neither of the two was made with sight of the other
      same    a note deleted and written again in the very same words, while on another
              device somebody who had those words in front of them changed or deleted them
+   One known limit is kept out, and how often is counted: a device with nothing at all, no
+   marks.json and no device's file, starts anew and makes a small marks.json. So marks.json
+   does not disappear from a device that has no device's file.
    Counted, and no failure: a note shown again after the reader undid or removed it. */
 const H = require('./helpers/harness.cjs');
 const D = require('./helpers/device.cjs');
@@ -126,7 +131,7 @@ async function trial(kind, seed) {
   let s = (seed * 2654435761 + KINDS.indexOf(kind) * 97 + 1) % 4294967296;
   // mulberry32
   const rnd = (n) => { s = (s + 0x6D2B79F5) | 0; let x = Math.imul(s ^ (s >>> 15), 1 | s); x = (x + Math.imul(x ^ (x >>> 7), 61 | x)) ^ x; return ((x ^ (x >>> 14)) >>> 0) % n; };
-  const log = [], problems = [], count = { clock: 0, same: 0, again: 0, kept: 0 };
+  const log = [], problems = [], count = { clock: 0, same: 0, again: 0, kept: 0, avoided: 0, blind: 0 };
   const say = (...a) => log.push(a.join(' '));
   let clock = 100000, bits = 0n, words = 0, on = null;
   const bit = () => { bits = bits ? bits << 1n : 1n; return bits; };
@@ -209,6 +214,7 @@ async function trial(kind, seed) {
       const error = await p.save();
       if (d.vault._writes.length === writes && error) d.knows = knew;
       const own = stored(d, d.own), main = stored(d, MAIN);
+      if (!error && p.mine.some((v) => own.saw && own.saw[v.k] && 'main' in own.saw[v.k])) count.blind++;
       for (const v of p.mine) {
         const n = [own, main].map((f) => (f.nt || {})[v.k]).find((x) => x && parts(x.t).includes(v.text));
         if (n) v.m = Math.max(v.m, n.m);
@@ -219,6 +225,11 @@ async function trial(kind, seed) {
       say(`   ${d.name}${p.n} saves: ${error ? error.message : 'ok'}`);
       // What an older page does not show is in the files all the same.
       for (const f of [own, main]) check(f.nt || {}, `${d.name}, after a save,`, d);
+      // What was just saved shows, on a page opened right after.
+      if (!error) {
+        const now = JSON.parse(await d.plugin.marksFiles.load());
+        for (const v of p.mine) if (!v.over.size && !parts((now.nt[v.k] || {}).t).includes(v.text)) problems.push(`hidden: ${JSON.stringify(v.text)} right after its save on ${d.name}`);
+      }
       if (!error) { p.mine = []; p.gone = []; p.from = {}; if (!p.older) look(d, p); }
       return error;
     };
@@ -285,6 +296,23 @@ async function trial(kind, seed) {
     for (let step = 0; step < 26; step++) {
       const d = on = devices[rnd(3)];
       clock += 1 + rnd(40);
+      // A sync takes marks.json away for a while, or the app restarts. See the known limit above.
+      const has = (path) => d.vault._store.has(path), some = IDS.some((id) => has(FOLDER + id + '.json'));
+      if (rnd(12) === 0 && has(MAIN)) {
+        if (!some) count.avoided++;
+        else {
+          await d.vault.delete({ path: MAIN });
+          d.synced.delete(MAIN);
+          say(`${d.name}: marks.json disappears`);
+        }
+      }
+      if (rnd(15) === 0) {
+        while (d.panes.length) await close(d, d.panes[0]);
+        const files = d.plugin.marksFiles;
+        d.plugin.marksFiles = new files.constructor(d.plugin.app);
+        d.plugin.marksFiles.name = files.name;
+        say(`${d.name}: restarts`);
+      }
       const roll = rnd(100);
       if (roll < 8) { d.fail = d.fail ? '' : ['main', 'main', 'own', 'both'][rnd(4)]; say(`${d.name}: ${d.fail ? 'writes fail: ' + d.fail : 'writes work again'}`); continue; }
       if (roll < 28) { say(`${d.name} syncs`); sync(d, true); if (rnd(2)) await hear(d); continue; }
@@ -343,8 +371,8 @@ async function trial(kind, seed) {
         if (!v.saved || v.over.size) continue;
         if (shown.includes(v.text)) { count.kept++; continue; }
         // Dated by a clock that runs ahead, a removal also beats a note its reader never
-        // saw, as mergeMarks has it. Not so when the note was written knowing of it.
-        if (v.m >= 0 && changes.some((e) => e.k === k && e.removal && !(e.sees & v.bit) && !(v.sees & e.bit) && e.m >= v.m)) { count.clock++; continue; }
+        // saw. Only with the same words, and not when the note was written knowing of it.
+        if (v.m >= 0 && changes.some((e) => e.k === k && e.removal && e.words.includes(v.text) && !(e.sees & v.bit) && !(v.sees & e.bit) && e.m >= v.m)) { count.clock++; continue; }
         if (changes.some((e) => e.k === k && e.saved && e.words.includes(v.text) && !(e.sees & v.bit) && !(v.sees & e.bit))) { count.same++; continue; }
         problems.push(`lost: ${JSON.stringify(v.text)} on verse ${k}, shown is ${JSON.stringify(shown)}`);
       }
@@ -371,7 +399,7 @@ async function trial(kind, seed) {
       for (const [k, n] of Object.entries(r.count)) total[k] = (total[k] || 0) + n;
       if (r.problems.length) { failed.push([i, r]); for (const x of new Set(r.problems.map((p) => p.split(':')[0]))) kinds[x] = (kinds[x] || 0) + 1; }
     }
-    const counts = `${total.kept} notes kept; allowed for: ${total.clock} by the clock rule, ${total.same} in the same words; ${total.again} shown again after being undone`;
+    const counts = `${total.kept} notes kept; allowed for: ${total.clock} by the clock rule, ${total.same} in the same words; ${total.again} shown again after being undone; ${total.blind} saves without sight of marks.json; known limit kept out ${total.avoided} times`;
     if (!failed.length) { console.log(`ok   random-failed-saves-${kind}-page (seeds ${from} to ${from + runs - 1}: ${counts})`); continue; }
     bad++;
     console.log(`FAIL random-failed-saves-${kind}-page — ${failed.length} of ${runs} runs: ${JSON.stringify(kinds)} (${counts})`);
