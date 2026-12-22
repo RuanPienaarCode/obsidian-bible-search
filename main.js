@@ -707,14 +707,20 @@ function parseMarks(text) {
 }
 
 // What `marks` says about every entry of one kind: key → { text, m, raw }, where a
-// removed entry has no text. Entries that make no sense are left out, and so are
+// removed entry has no text, and a removed note may have `saw`. Entries that make no sense are left out, and so are
 // never touched in the file.
 function markEntries(kind, marks) {
 	const out = new Map();
 	const values = asObject(marks)[kind];
 	const times = asObject(asObject(asObject(marks).changed)[kind]);
 	const known = (k) => k !== "__proto__" && (kind === "sets" || VERSE_KEY.test(k));
-	for (const k of Object.keys(times)) if (known(k)) out.set(k, { m: markTime(times[k]) });
+	const gone = kind === "nt" ? asObject(asObject(marks).gone) : {};
+	for (const k of Object.keys(times)) {
+		if (!known(k)) continue;
+		const x = { m: markTime(times[k]) }, g = hasOwn(gone, k) ? asObject(gone[k]) : {};
+		if (g.saw && g.m === x.m) x.saw = sawTimes(g.saw);   // see "a file per device"
+		out.set(k, x);
+	}
 	const add = (k, text, raw) => {
 		if (!known(k) || !text) return;
 		const removed = out.get(k);
@@ -863,6 +869,11 @@ function mergeInto(file, mine, base) {
  * of its text. While the two agree it is only a copy of what the device files say; if
  * not, an older version or a person wrote it, and it stands on its time.
  *
+ * A deleted note has no place for a `saw` of its own, so marks.json keeps it apart:
+ *   gone: { verse: { m, saw } }    counts only while `m` is the time in changed.nt
+ * An older version leaves `gone` alone and writes another time. Its deletion then goes
+ * by the time only, as it always did.
+ *
  * A colour with no time in a device file is not a change. It says what a highlight there
  * looks like, for when nothing else does. */
 const NOTHING = -1;   // before any time: a mark or a removal can be dated 0
@@ -873,10 +884,12 @@ function sawTimes(saw) {
 	for (const id of Object.keys(asObject(saw)).sort()) if (DEVICE_NAME.test(id)) out[id] = markTime(saw[id]);
 	return out;
 }
-// What a note in marks.json took into account, or null when this plugin did not write it.
+// What a note in marks.json, or its removal, took into account, or null when this plugin
+// did not write it.
 function noteStamp(note) {
+	if (note && !note.text) return note.saw || null;
 	const raw = asObject(note && note.raw);
-	return note && note.text && raw.saw && raw.h === fingerprint(note.text) ? sawTimes(raw.saw) : null;
+	return note && raw.saw && raw.h === fingerprint(note.text) ? sawTimes(raw.saw) : null;
 }
 const deviceNotes = (devices) => Object.keys(devices).sort().map((id) => ({
 	id,
@@ -906,24 +919,26 @@ function verseNotes(list, k) {
 const covers = (known, stamp) => Object.keys(stamp).every((id) => timeIn(known, id) >= stamp[id]);
 
 /* What a verse's note is, from the device files (`said`, see verseNotes) and from the
- * entry marks.json has for it, if any: { text, m, saw }, { m } for a removal, or null
- * to leave marks.json as it is. */
+ * entry marks.json has for it, if any: { text, m, saw }, { m, saw } for a removal, where
+ * `saw` is null for one an older version made, or null to leave marks.json as it is. */
 function settleNote(said, main) {
 	const { live, removed } = said, seen = { ...said.seen }, known = { ...said.known };
 	const stamp = noteStamp(main), written = main && main.text && !stamp;
 	let notes = live;
 	// Copied from a device file that has not reached this device: one more note, for now.
-	if (stamp && !covers(known, stamp)) {
-		notes = [...live, { text: main.text, m: main.m }];
+	// A removal takes away the notes its reader had seen, and no others. It has the time
+	// of the note it removed, so a file that still has that note does not make it old news.
+	if (stamp && (!main.text || !covers(known, stamp))) {
+		if (main.text) notes = [...live, { text: main.text, m: main.m }];
 		for (const id of Object.keys(stamp)) { raise(seen, id, stamp[id]); raise(known, id, stamp[id]); }
 	}
-	// A removal no device file knows: an older version made it, or its file is on the way.
-	const dropped = main && !main.text && main.m > removed ? main.m : NOTHING;
+	// A removal by an older version, which does not say what its reader had seen.
+	const dropped = main && !main.text && !stamp && main.m > removed ? main.m : NOTHING;
 	notes = notes.filter((n) => n.m > dropped && (!n.id || n.m > timeIn(seen, n.id)))
 		.sort((a, b) => b.m - a.m || (a.text < b.text ? 1 : -1));
 	if (!notes.length) {
-		const m = Math.max(removed, dropped);
-		return m === NOTHING || (written && main.m > m) ? null : { m };
+		const m = Math.max(removed, dropped, stamp && !main.text ? main.m : NOTHING);
+		return m === NOTHING || (written && main.m > m) ? null : { m, saw: dropped === NOTHING ? sawTimes(known) : null };
 	}
 	const text = [...new Set(notes.flatMap((n) => noteParts(n.text)))].join(NOTE_JOIN), m = Math.min(TIME_MAX, notes[0].m + (text === notes[0].text ? 0 : 1));
 	if (written && main.m >= m && !(main.m === m && main.text === text)) return null;
@@ -936,28 +951,32 @@ function combineNotes(marks, devices, only) {
 	if (!only) for (const d of list) for (const k of [...d.notes.keys(), ...Object.keys(d.saw)]) if (VERSE_KEY.test(k)) keys.add(k);
 	if (!keys.size) return marks;
 	const main = markEntries("nt", marks), nt = { ...asObject(marks.nt) }, changed = { ...asObject(marks.changed) };
-	const gone = { ...asObject(changed.nt) };
+	const times = { ...asObject(changed.nt) }, gone = { ...asObject(marks.gone) }, same = (a, b) => JSON.stringify(a || null) === JSON.stringify(b || null);
 	let edited = false;
 	for (const k of keys) {
 		const said = verseNotes(list, k), was = main.get(k), now = said && settleNote(said, was);
 		if (!now) continue;
 		if (now.text) {
 			const raw = asObject(was && was.raw), h = fingerprint(now.text);
-			if (was && was.text === now.text && was.m === now.m && raw.h === h && JSON.stringify(raw.saw) === JSON.stringify(now.saw)) continue;
+			if (was && was.text === now.text && was.m === now.m && raw.h === h && same(raw.saw, now.saw)) continue;
 			nt[k] = { ...raw, t: now.text, m: now.m, saw: now.saw, h };
+			delete times[k];
 			delete gone[k];
 		} else {
-			if (was && !was.text && was.m === now.m) continue;
+			if (was && !was.text && was.m === now.m && same(was.saw, now.saw)) continue;
 			delete nt[k];
-			gone[k] = now.m;
+			times[k] = now.m;
+			if (now.saw) gone[k] = { m: now.m, saw: now.saw };
+			else delete gone[k];
 		}
 		edited = true;
 	}
 	if (!edited) return marks;
-	changed.nt = gone;
-	if (!Object.keys(gone).length) delete changed.nt;
-	const out = { ...marks, nt, changed };
+	changed.nt = times;
+	if (!Object.keys(times).length) delete changed.nt;
+	const out = { ...marks, nt, changed, gone };
 	if (!Object.keys(changed).length) delete out.changed;
+	if (!Object.keys(gone).length) delete out.gone;
 	return out;
 }
 
