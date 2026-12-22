@@ -17,7 +17,8 @@ if (!TEMPLATE || !fs.existsSync(TEMPLATE)) {
   process.exit(1);
 }
 const H = require('./helpers/harness.cjs');
-H.stubObsidian();
+const notices = [];
+H.stubObsidian({ Notice: class { constructor(m) { notices.push(String(m)); } setMessage() {} hide() {} } });
 const MAIN = process.env.BIBLE_SEARCH_MAIN ? path.resolve(process.env.BIBLE_SEARCH_MAIN) : path.join(__dirname, '..', 'main.js');
 const mod = require(MAIN), T = mod.__testables;
 const t = H.counter(), cases = [];
@@ -146,6 +147,11 @@ test('links-that-cannot-be-read-are-not-lost-in-silence', async () => {
   u.vault._unreadable.add(LINKS);
   t.eq(links(await u.update()), {}, 'the page is built without them');
   t.ok(/note links/.test(u.said), 'and the reader is told: ' + u.said);
+  notices.length = 0;
+  await u.p.rebuildIndex();
+  t.ok(notices.some((m) => /note links/.test(m)), 'a rebuild tells as well: ' + notices.join(' | '));
+  const set = await T.runSetupPipeline({ vault: u.vault }, PAGE, [], () => {}, {}, u.p.settings);
+  t.ok(set.problems.some((m) => /note links/.test(m)), 'and so does the setup');
   u.vault._unreadable.clear();
   t.eq(links(await u.update()), WANT, 'the next update has them');
   t.ok(!/note links/.test(u.said), 'and says nothing of it: ' + u.said);

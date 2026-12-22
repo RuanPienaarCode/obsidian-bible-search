@@ -1656,6 +1656,7 @@ async function runSetupPipeline(app, htmlPath, pending, onProgress, layers, sett
 	if (r === "kept-unverified") problems.push(`The ${VAULT_TAG} search template didn't match this release's checksum, so your current one was kept.`);
 	onProgress?.("Building the search page…");
 	const built = await buildSearchIndex(app, htmlPath, onProgress, layers, stop, settings);
+	problems.push(...built.leftOut);
 	return { built, problems };
 }
 
@@ -2070,20 +2071,22 @@ function withNoteLinks(tree, links) {
  * yields null → no `cd` payload → the tab hides. No network. */
 const chShapeOk = (d) => !!(d && Array.isArray(d.eras) && Array.isArray(d.families) &&
 	Array.isArray(d.nodes) && d.nodes.length);
-async function buildChurchHistoryFromVault(app, unread) {
+async function buildChurchHistoryFromVault(app, leftOut) {
 	if (!hasVaultIndex(app)) return null;
-	let links = null;
+	let links = null, unread = false;
 	try { links = JSON.parse(await readVaultText(app, normalizePath(CHURCHHISTORY_LINKS_PATH)) || "null"); }
 	catch (e) {
+		unread = true;
 		console.warn("Bible Search: Church History note links unreadable —", e.message);
-		unread?.push(CHURCHHISTORY_LINKS_PATH);
 	}
 	for (const p of [CHURCHHISTORY_PACK_PATH, "data/church-history.json"]) {
 		try {
 			const text = await readVaultText(app, normalizePath(p));
 			if (text !== null) {
 				const pack = JSON.parse(text);
-				if (chShapeOk(pack)) return withNoteLinks(pack, links);
+				if (!chShapeOk(pack)) continue;
+				if (unread) leftOut?.push(`The Church History note links were left out, because ${CHURCHHISTORY_LINKS_PATH} can’t be read. If it is still syncing, run “Rebuild search index” later.`);
+				return withNoteLinks(pack, links);
 			}
 		} catch (e) {
 			console.warn(`Bible Search: Church History pack unreadable at ${p} —`, e.message);
@@ -2648,8 +2651,8 @@ async function buildSearchIndex(app, htmlPath, onProgress, layers, stop, setting
 	const LEX_N = LEXICON ? LEXICON.n : 0;
 	const ONTHISDAY = on("onthisday") ? await buildOnThisDayFromVault(app) : {};
 	const OTD_DAYS = Object.keys(ONTHISDAY).length;
-	const unread = [];   // files left out because they could not be read
-	const CHURCHHISTORY = on("churchhistory") ? await buildChurchHistoryFromVault(app, unread) : null;
+	const leftOut = [];   // what the page lacks because a file could not be read, as sentences for the reader
+	const CHURCHHISTORY = on("churchhistory") ? await buildChurchHistoryFromVault(app, leftOut) : null;
 	const CH_NODES = CHURCHHISTORY ? CHURCHHISTORY.nodes.length : 0;
 
 	// Payload emission — identical to the Node builder (see its comments for why).
@@ -2854,7 +2857,7 @@ async function buildSearchIndex(app, htmlPath, onProgress, layers, stop, setting
 		translations, verses, bytes: html.length,
 		articles: ARTICLES.length, topics: TOPICS.length,
 		faq: FAQ.length, prayers: PRAYERS.length, history: HISTORY.length, onthisday: OTD_DAYS,
-		churchhistory: CH_NODES, unread,
+		churchhistory: CH_NODES, leftOut,
 	};
 }
 
@@ -4500,6 +4503,7 @@ class BibleSearchPlugin extends Plugin {
 				r.churchhistory && `${r.churchhistory} Church History branches`,
 			].filter(Boolean).join(", ");
 			new Notice(`Rebuilt "${this.settings.htmlPath}" — ${r.verses.toLocaleString()} verses${extras ? `, ${extras}` : ""}.`, 6000);
+			for (const m of r.leftOut) new Notice(m, 10000);
 		} catch (e) {
 			notice.hide();
 			new Notice("Rebuild failed: " + (e && e.message ? e.message : e), 8000);
@@ -4606,7 +4610,7 @@ class BibleSearchPlugin extends Plugin {
 			this._packStates = null;
 			checkStop(stop);
 			const built = await buildSearchIndex(this.app, this.settings.htmlPath, say, this.settings.layers, stop, this.settings);
-			if (built.unread.length) notes.push(`The Church History note links were left out, because ${andList(built.unread)} can’t be read. It may still be syncing. “Rebuild search index” adds them later.`);
+			notes.push(...built.leftOut);
 			await this.saveSettings();
 			this.refreshViews();
 			return { done: true, message: [failed ? "The page was updated, but not every extra." : "Bible Search is up to date."].concat(notes).join(" ") };
