@@ -3,7 +3,8 @@
 
      node tests/helpers/make-dictionary-refs.cjs <folder with StrongGreek.xml and StrongHebrew.xml>
 
-   Both files are in github.com/openscriptures/strongs (public domain).
+   Both files are in github.com/openscriptures/strongs (public domain), as greek/StrongsGreekDictionaryXML_1.4/strongsgreek.xml
+   and hebrew/StrongHebrewG.xml. Save them in one folder under the two names above.
    The source names the language of each number. Two corrections, for its own mistakes:
    - Greek ends at 5624, so a higher number is Hebrew where the entry says so.
    - G912, G2832 and G4567 say Hebrew and mean the Greek word with that number (Abba,
@@ -37,6 +38,9 @@ for (const [, n, b] of fs.readFileSync(S + "StrongHebrew.xml", "utf8").matchAll(
   }
 // In the order of the dictionary: Hebrew first, then Greek, each by number.
 for (const [lang, last] of [["H", 8674], ["G", 5624]]) for (let n = 1; n <= last; n++) if (origin[lang + n]) origins.update(`${lang}${n} ${origin[lang + n]}\n`);
+// Another layout of the source would leave the lists short: stop, and keep the good file.
+const found = Object.keys(origin).length;
+if (found < 14000) throw new Error(`read only ${found} entries from the source; dictionary-refs.json is unchanged`);
 const line = (o) => "{\n" + Object.entries(o).map(([k, v]) => `"${k}":${JSON.stringify(v)}`).join(",\n") + "\n}";
 fs.writeFileSync(path.join(__dirname, "dictionary-refs.json"), `{"origins":"${origins.digest("hex")}",\n"def":${line(out.def)},\n"kjv":${line(out.kjv)},\n"deriv":${line(out.deriv)}}\n`);
 console.log(Object.fromEntries(Object.entries(out).map(([k, v]) => [k, Object.keys(v).length])));
