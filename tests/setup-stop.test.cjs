@@ -1,0 +1,126 @@
+'use strict';
+/* Guard: Cancel and disabling the plugin stop a running setup. Before, the
+   downloads ran on for the rest of the translation, wrote notes, built the page
+   and announced success. */
+const H = require('./helpers/harness.cjs');
+let requests = 0, onRequest = () => {};
+const notices = [];
+const BOOKS = ['Genesis', 'Exodus', 'Ruth'];
+class Setting { constructor() { return new Proxy(this, { get: (o, k) => k in o ? o[k] : () => o }); } }
+class Modal { constructor(app) { this.app = app; this.titleEl = { setText() {} }; this.contentEl = el(); } open() {} close() { this.closed = true; } }
+const el = () => ({ empty() {}, setText(m) { this.text = m; }, createEl: () => el(), createDiv: () => el() });
+class ConfirmationModal { setTitle() {} setContent() {} addCancelButton() {} open() {}
+  addButton(fn) { fn({ setButtonText() { return this; }, setDestructive() { return this; }, setCta() { return this; }, onClick(f) { ConfirmationModal.press = f; return this; } }); } }
+H.stubObsidian({
+  Modal, Setting, ConfirmationModal,
+  Notice: class { constructor(m) { this.m = String(m); notices.push(this); } setMessage(m) { this.m = m; } hide() { this.hidden = true; } },
+  requestUrl: async ({ url }) => {
+    requests++;
+    await new Promise((r) => setImmediate(r));
+    onRequest(requests);
+    if (url.endsWith('books.json')) return { status: 200, json: { books: BOOKS.map((b) => ({ id: T.BOOK_IDS[T.BOOK_ORDER.indexOf(b)], name: b, numberOfChapters: 20 })) } };
+    return { status: 200, json: { chapter: { content: [{ type: 'verse', number: 1, content: ['words'] }] } } };
+  },
+});
+const mod = require('../main.js');
+const T = mod.__testables;
+const t = H.counter();
+
+const TEMPLATE = '<title>Bible Search — Bible Study</title>__DATA_SCRIPTS__ const STRUCT = __STRUCT__;';
+function setUp() {
+  requests = 0; onRequest = () => {}; notices.length = 0;
+  const vault = H.makeVault({ 'Bible/bible-search-template.html': TEMPLATE });
+  const p = new mod();
+  p.app = { vault, workspace: { getLeavesOfType: () => [] } };
+  p.settings = { htmlPath: 'Bible Search.html', layers: {}, templateTag: T.VAULT_TAG, setupDownloads: { KJV: true } };
+  p.saved = [];
+  p.saveData = async (s) => { p.saved.push(JSON.parse(JSON.stringify(s))); };
+  p.activateView = async () => { p.opened = true; };
+  p.refreshViews = () => {};
+  return { vault, p };
+}
+const cancel = (p) => {
+  const tab = new mod.BibleSearchSettingTab(p.app, p);
+  tab.app = p.app; tab.plugin = p; tab.rerender = () => {};
+  tab.confirmCancelSetup();
+  return ConfirmationModal.press();
+};
+// Four chapters download side by side, so up to three more answers may already be on their way.
+const IN_FLIGHT = 4;
+const stopAt = (n, fn) => { let writes; onRequest = (i) => { if (i === n) fn(); }; return writes; };
+
+const cases = [];
+const test = (name, fn) => cases.push([name, fn]);
+
+for (const [how, act] of [['cancel', cancel], ['disable', (p) => p.onunload()]]) {
+  test(`${how}-stops-a-resumed-setup`, async () => {
+    const { vault, p } = setUp();
+    let written;
+    stopAt(10, () => { act(p); written = vault._writes.length; });
+    await p.resumeSetup();
+    t.ok(requests <= 10 + IN_FLIGHT, `requests stop (${requests})`);
+    t.eq(vault._writes.length, written, 'no file is written after it');
+    t.ok(!vault._store.has('Bible Search.html'), 'no page is built');
+    t.ok(notices.every((n) => !/finished|incomplete|failed/.test(n.m)), 'nothing claims it finished or will retry');
+    t.ok(notices[0].hidden, 'the progress notice is gone');
+    t.eq(p.settings.setupDownloads, how === 'cancel' ? null : { KJV: true }, how === 'cancel' ? 'the ticket is dropped' : 'the ticket stays, so enabling resumes');
+  });
+
+  test(`${how}-stops-the-wizard-download`, async () => {
+    const { vault, p } = setUp();
+    const w = new mod.OnboardingWizard(p.app, p);
+    w.plugin = p;
+    let written;
+    stopAt(10, () => { act(p); written = vault._writes.length; });
+    await w.runDownloads(T.computePending(p.app, { KJV: true }));
+    t.ok(requests <= 10 + IN_FLIGHT, `requests stop (${requests})`);
+    t.eq(vault._writes.length, written, 'no file is written after it');
+    t.ok(!p.opened, 'no view is opened');
+    t.ok(w.closed, 'the progress window closes');
+    t.ok(notices.every((n) => !/ready|resume/i.test(n.m)), 'nothing claims it is ready or will resume');
+  });
+}
+
+test('disable-stops-the-build', async () => {
+  const { vault, p } = setUp();
+  vault._store.set('Bible/KJV/Ruth/Ruth 1.md', '**1** words ^1');
+  vault._external('Bible/KJV/Ruth/Ruth 2.md', '**1** words ^1');
+  let written;
+  const stop = p.setupStop();
+  const read = vault.cachedRead;
+  vault.cachedRead = async (f) => { p.onunload(); written = vault._writes.length; return read(f); };
+  let err = null;
+  try { await T.buildSearchIndex(p.app, 'Bible Search.html', null, {}, stop); } catch (e) { err = e; }
+  t.ok(err && err.stopped, 'the build says it was stopped');
+  t.eq(vault._writes.length, written, 'and writes nothing');
+});
+
+test('disable-stops-each-extra-pack', async () => {
+  for (const pack of ['downloadMapsPack', 'downloadPlatesPack', 'downloadPrayersPack']) {
+    const { vault, p } = setUp();
+    const stop = p.setupStop();
+    p.onunload();
+    let err = null;
+    try { await T[pack](p.app, stop); } catch (e) { err = e; }
+    t.ok(err && requests <= 1, `${pack} asks for no further file`);
+    t.eq(vault._writes, [], `${pack} writes nothing`);
+  }
+});
+
+test('a-setup-left-alone-finishes', async () => {
+  const { vault, p } = setUp();
+  await p.resumeSetup();
+  t.ok(vault._store.has('Bible Search.html'), 'the page is built');
+});
+
+test('setup-runs-again-after-a-cancel', async () => {
+  const { vault, p } = setUp();
+  stopAt(5, () => cancel(p));
+  await p.resumeSetup();
+  onRequest = () => {};
+  p.settings.setupDownloads = { KJV: true };
+  await p.resumeSetup();
+  t.ok(vault._store.has('Bible Search.html'), 'the page is built');
+});
+
+H.runCases(cases).then(() => t.done('Cancel and disable stop a running setup'));
