@@ -494,13 +494,25 @@ const PLATES_INDEX_URL = `${RAW}/data/plates.json`;
 const platePartUrl = (i) => `${RAW}/data/plate-${i}.json`;
 const platePartPath = (i) => `${DATA_PATH}/pl-${i}.json`;
 
+/* Stopping a setup. `stop` is a { stopped } flag the plugin sets when the reader
+ * cancels or the plugin is disabled (see setupStop). It is checked before every
+ * request and before every write, so work in flight ends without touching the vault.
+ * The error carries `stopped` so no caller reports it as a failure. */
+function checkStop(stop) {
+	if (!stop || !stop.stopped) return;
+	const e = new Error("Setup was stopped.");
+	e.stopped = true;
+	throw e;
+}
+
 // Transient 429/5xx happens over ~1,200 chapter fetches — retry with enough
 // backoff (1s/2s/4s/8s) to ride out a short outage burst instead of aborting
 // a whole download. Permanent 4xx (bad URL, missing book) fails fast.
-async function fetchJson(url) {
+async function fetchJson(url, stop) {
 	let lastErr;
 	for (let attempt = 0; attempt < 5; attempt++) {
 		if (attempt) await new Promise((r) => setTimeout(r, 1000 * 2 ** (attempt - 1)));
+		checkStop(stop);
 		try {
 			const res = await requestUrl({ url, throw: false });
 			const status = res.status ?? 200;
@@ -537,8 +549,7 @@ async function ensureFolder(app, path) {
 }
 // Whole-file text at a vault path, through the Vault API (not the adapter).
 // readVaultText is null when the vault does not list a file there; writeVaultText
-// rewrites a listed file with vault.process, else creates it (callers make the
-// folder first).
+// replaces the file there, else creates it (callers make the folder first).
 function hasVaultIndex(app) {
 	return !!(app && app.vault && typeof app.vault.getAbstractFileByPath === "function");
 }
@@ -552,14 +563,262 @@ async function readVaultText(app, path) {
 }
 async function writeVaultText(app, path, text) {
 	const f = vaultFileAt(app, path);
-	if (f) await app.vault.process(f, () => text);
-	else await app.vault.create(path, text);
+	if (f) {
+		// process reads before it writes, so a file that cannot be read could never be
+		// repaired. The whole file is being replaced, so write it without reading.
+		try { await app.vault.process(f, () => text); }
+		catch (e) { await app.vault.modify(f, text); }
+		return;
+	}
+	try { await app.vault.create(path, text); }
+	catch (e) {
+		// On disk, but the vault has not listed it yet: create refuses, and there is
+		// no TFile to modify. Only the adapter can reach it.
+		if (!(await app.vault.adapter.exists(path))) throw e;
+		await app.vault.adapter.write(path, text);
+	}
+}
+
+/* Is there something at the page's path that this plugin did not make? The path is
+ * typed by hand or picked from the vault's HTML files, and a build replaces whatever
+ * is there. Pages carry no marker of their own, so they are known by what every
+ * published template has had since the first: its title and its theme hook. Either
+ * will do — a page cut short has only the title, a customised one may have only the
+ * hook. The template has both, and an unfilled __STRUCT__ gives it away. A template
+ * someone has rewritten may have neither: its page is known by the template's own
+ * text, which it repeats in full around the filled slots.
+ * Returns the reason to refuse, for a person to read, or null. */
+const isSearchPage = (text) =>
+	(text.includes("<title>Bible Search — Bible Study</title>") || text.includes("window.setBibleSearchTheme =")) &&
+	!text.includes("const STRUCT = __STRUCT__");
+function isPageFrom(template, text) {
+	const parts = (template || "").split(/__[A-Z_]+__/);
+	if (parts.length < 2 || !parts[0].trim() || !text.startsWith(parts[0])) return false;
+	let at = 0;
+	return parts.every((part) => {
+		const i = text.indexOf(part, at);
+		at = i + part.length;
+		return i >= 0;
+	});
+}
+async function pagePathProblem(app, htmlPath) {
+	const path = normalizePath(htmlPath);
+	const f = app.vault.getAbstractFileByPath(path);
+	const advice = "Move that file, or choose another path for the search page in Settings → Bible Search.";
+	let text;
+	try {
+		if (f instanceof TFile) text = await app.vault.read(f);
+		else if (await app.vault.adapter.exists(path)) text = await app.vault.adapter.read(path);
+		else return /\.html$/i.test(path) ? null : `“${path}” doesn’t end in .html, so the search page can’t be saved there. Choose another path in Settings → Bible Search.`;
+	} catch (e) {
+		// At its usual path an unreadable page is still ours to repair.
+		return path === DEFAULT_SETTINGS.htmlPath ? null
+			: `“${path}” could not be read, so it was not replaced. If it is still syncing, try again in a moment. ${advice}`;
+	}
+	// An interrupted write can leave a page empty; there is nothing in it to lose.
+	if (!text.trim() || isSearchPage(text)) return null;
+	const template = await readVaultText(app, normalizePath(TEMPLATE_PATH)).catch(() => null);
+	return path !== normalizePath(TEMPLATE_PATH) && isPageFrom(template, text) ? null
+		: `“${path}” isn’t a Bible Search page, so it was not replaced. ${advice}`;
 }
 async function writeIfAbsent(app, path, content) {
 	path = normalizePath(path);
 	if (app.vault.getAbstractFileByPath(path)) return false;
 	await ensureFolder(app, path.split("/").slice(0, -1).join("/"));
 	try { await app.vault.create(path, content); return true; } catch (e) { return false; }
+}
+
+/* ── merging marks ───────────────────────────────────────────────────────────
+ * marks.json is written by every open page, on every device that syncs the vault, so
+ * a page's copy is never the whole truth and never simply replaces the file. Each
+ * highlight, bookmark, highlight colour and note carries the time it last changed,
+ * and so does its removal; a save keeps, entry by entry, the later of the page's and
+ * the file's. This lives in the plugin because updating the plugin does not rebuild
+ * the page: a page from before this has to be protected too.
+ *
+ *   changed: { hl: {verse: ms}, bm: {verse: ms}, nt: {verse: ms}, sets: {id: ms} }
+ *
+ * An entry with a time in `changed` and no value was removed. A note carries its own
+ * time, `m`; its removal records the `m` of the note that was removed, so words
+ * written since, and not seen by whoever removed it, survive. */
+const MARK_KINDS = ["hl", "bm", "nt", "sets"];
+const VERSE_KEY = /^[0-9]{1,9}$/;
+const TIME_MAX = 8.64e15;
+const NOTE_JOIN = "\n\n— Also written on another device —\n";
+const markTime = (v) => (Number.isInteger(v) && v >= 0 && v <= TIME_MAX ? v : 0);
+const asObject = (v) => (v && typeof v === "object" && !Array.isArray(v) ? v : {});
+const hasOwn = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+
+// Throws unless the text is a marks file. An empty or cut-off one is what a sync in
+// progress looks like: read as "no marks", the next save would make that true.
+function parseMarks(text) {
+	const start = "restore it from your sync service or a backup, or delete it to start again";
+	const body = String(text).replace(/^\uFEFF/, "");
+	if (!body.trim()) throw new Error(`marks.json is empty — ${start}`);
+	let marks;
+	try { marks = JSON.parse(body); } catch (e) { throw new Error(`marks.json is damaged — ${start}`); }
+	if (!marks || typeof marks !== "object" || Array.isArray(marks)) throw new Error(`marks.json does not hold marks — ${start}`);
+	return marks;
+}
+
+// What `marks` says about every entry of one kind: key → { text, m, raw }, where a
+// removed entry has no text. Entries that make no sense are left out, and so are
+// never touched in the file.
+function markEntries(kind, marks) {
+	const out = new Map();
+	const values = asObject(marks)[kind];
+	const times = asObject(asObject(asObject(marks).changed)[kind]);
+	const known = (k) => k !== "__proto__" && (kind === "sets" || VERSE_KEY.test(k));
+	for (const k of Object.keys(times)) if (known(k)) out.set(k, { m: markTime(times[k]) });
+	const add = (k, text, raw) => {
+		if (!known(k) || !text) return;
+		const removed = out.get(k);
+		let m = removed ? removed.m : 0;
+		// Both a note and its removal: only a hand puts them there, so the note is meant.
+		if (kind === "nt") m = Math.max(markTime(asObject(raw).m), removed ? removed.m + 1 : 0);
+		out.set(k, { text, m, raw });
+	};
+	if (kind === "sets") {
+		const seen = new Set();
+		for (const v of Array.isArray(values) ? values : []) {
+			if (!v || typeof v.id !== "string" || !v.id || seen.has(v.id)) continue;
+			seen.add(v.id);
+			add(v.id, String(v.name || "Highlight") + "\0" + String(v.color || "").toLowerCase(), v);
+		}
+		return out;
+	}
+	for (const [k, v] of Object.entries(asObject(values))) {
+		if (kind === "hl") add(k, typeof v === "string" ? v : "", v);
+		else if (kind === "bm") add(k, v ? "1" : "", v);
+		else {
+			const t = typeof v === "string" ? v : asObject(v).t;
+			add(k, typeof t === "string" && t.trim() ? t : "", v);
+		}
+	}
+	return out;
+}
+
+// The same answer whichever side is asked: the later time; at equal times a removal,
+// then the value that sorts higher.
+function laterMark(a, b) {
+	if (!a || !b) return a || b;
+	if (a.m !== b.m) return a.m > b.m ? a : b;
+	if (!a.text || !b.text) return a.text ? b : a;
+	return b.text > a.text ? b : a;
+}
+
+/* The marks file after a page's copy is merged into it.
+ *   fileText  the file as it is now, or null when there is none
+ *   mine      the page's marks, each change already dated
+ *   base.nt   for a note with unsaved words: the note they started from, or null
+ *   base.seed what the page only started with — the device's own copy, the default
+ *             colours — which says nothing against a file that exists
+ * Returns fileText itself when nothing differs, so nothing is written. */
+function mergeMarks(fileText, mine, base) {
+	const file = fileText === null ? null : parseMarks(fileText);
+	const from = asObject(asObject(base).nt), seed = asObject(base).seed;
+	const all = {}, touched = {};
+	for (const kind of MARK_KINDS) {
+		const now = all[kind] = markEntries(kind, file), start = markEntries(kind, seed);
+		touched[kind] = new Set();
+		for (const [k, b] of markEntries(kind, mine)) {
+			const a = now.get(k), s = start.get(k);
+			if (file && b.text && s && s.text === b.text && s.m === b.m) continue;
+			let w = laterMark(a, b);
+			if (kind === "nt" && hasOwn(from, k) && a && a.text && b.text && a.text !== b.text) {
+				const began = asObject(from[k]);
+				if (began.t !== a.text || markTime(began.m) !== a.m) {
+					w = {
+						text: b.text + (began.t && a.text.startsWith(began.t) ? a.text.slice(began.t.length) : NOTE_JOIN + a.text),
+						m: Math.min(TIME_MAX, Math.max(a.m, b.m) + 1), raw: a.raw,
+					};
+				}
+			}
+			if (w === a) continue;
+			now.set(k, w);
+			touched[kind].add(k);
+		}
+	}
+	const putSet = (id, set) => { all.sets.set(id, set); touched.sets.add(id); };
+	const spare = [file, mine, seed].map((m) => markEntries("sets", m));
+	const edited = () => MARK_KINDS.some((kind) => touched[kind].size);
+	// A file with no colours at all gets the ones the page has been showing.
+	if (edited() && ![...all.sets.values()].some((x) => x.text)) {
+		for (const [id, x] of [...spare[1], ...spare[2]]) if (x.text && !all.sets.has(id)) putSet(id, x);
+	}
+	// A colour removed on one device while another was using it comes back with its verses.
+	for (const { text: id } of all.hl.values()) {
+		const have = id && all.sets.get(id);
+		if (!id || (have && have.text)) continue;
+		const found = spare.map((sets) => sets.get(id)).find((x) => x && x.text);
+		if (found) putSet(id, { ...found, m: have ? Math.min(TIME_MAX, have.m + 1) : found.m });
+	}
+	if (!edited()) return fileText === null ? JSON.stringify({ v: 1, sets: [], hl: {}, bm: {}, nt: {} }) : fileText;
+
+	const out = { v: 1, sets: [], hl: {}, bm: {}, nt: {}, ...file };
+	const changed = { ...asObject(out.changed) };
+	for (const kind of MARK_KINDS) {
+		if (!touched[kind].size) continue;
+		const times = { ...asObject(changed[kind]) };
+		const values = kind === "sets" ? (Array.isArray(out.sets) ? out.sets.slice() : []) : { ...asObject(out[kind]) };
+		for (const k of touched[kind]) {
+			const { text, m, raw } = all[kind].get(k);
+			if (kind === "sets") {
+				const i = values.findIndex((v) => v && v.id === k);
+				if (text) values.splice(i < 0 ? values.length : i, i < 0 ? 0 : 1, raw);
+				else if (i >= 0) values.splice(i, 1);
+			} else if (!text) delete values[k];
+			else values[k] = kind === "nt" ? { ...asObject(raw), t: text, m } : kind === "bm" ? 1 : text;
+			if (text && (kind === "nt" || !m)) delete times[k];
+			else times[k] = m;
+		}
+		out[kind] = values;
+		changed[kind] = times;
+		if (!Object.keys(times).length) delete changed[kind];
+	}
+	if (Object.keys(changed).length) out.changed = changed;
+	else delete out.changed;
+	const text = JSON.stringify(out);
+	if (text.length > MARKS_MAX) throw new Error("Marks file is too large to save");
+	return text;
+}
+
+/* A page from before marks were dated sends its whole copy with no times. Comparing
+ * it with what that page held before says what the reader changed; those entries are
+ * dated now and the rest keep the times they had. Also returns the notes that changed
+ * with what they were before, for mergeMarks' base.nt. */
+function dateMarks(marks, before, now) {
+	const out = { ...marks, nt: { ...asObject(marks.nt) }, changed: {} }, from = {};
+	for (const kind of MARK_KINDS) {
+		const was = markEntries(kind, before), is = markEntries(kind, marks);
+		const times = out.changed[kind] = {};
+		for (const [k, x] of is) {
+			const a = was.get(k);
+			const same = a && a.text === x.text;
+			const m = same ? a.m : Math.min(TIME_MAX, Math.max(kind === "nt" ? x.m : now, a ? a.m + 1 : 0));
+			if (kind !== "nt") { if (m || !same) times[k] = m; continue; }
+			out.nt[k] = { t: x.text, m };
+			if (!same) from[k] = a && a.text ? { t: a.text, m: a.m } : null;
+		}
+		for (const [k, a] of was) {
+			if (!is.has(k)) times[k] = !a.text || kind === "nt" ? a.m : Math.min(TIME_MAX, Math.max(now, a.m + 1));
+		}
+	}
+	return { marks: out, from };
+}
+
+/* What an old page holds straight after it reads its marks: the file, or the device's
+ * own copy when there is no file, through the page's own normalizeMarks() — so an
+ * entry that function drops is not mistaken for one the reader removed. */
+function oldPageMarks(win, file) {
+	if (typeof win.normalizeMarks !== "function") return null;
+	const local = !file && typeof win.readLocalMarks === "function" ? win.readLocalMarks() : null;
+	const marks = JSON.parse(JSON.stringify(win.normalizeMarks(file || local)));
+	if (!file) return { marks, seed: marks };
+	const inFile = markEntries("sets", file);
+	const shown = [...markEntries("sets", marks)].filter(([id, x]) => !inFile.has(id) || inFile.get(id).text !== x.text);
+	marks.changed = file.changed;
+	return { marks, seed: { sets: shown.map(([, x]) => x.raw), changed: file.changed } };
 }
 
 // Cheap non-cryptographic fingerprint (FNV-1a, 32-bit). Its only job is to answer
@@ -590,7 +849,8 @@ function fingerprint(s) {
  * Returns one of: "written" | "updated" | "current" | "adopted" | "kept-local" | "kept-offline"
  * | "kept-unverified" (an update arrived that did not match its pin — the old one stays).
  */
-async function ensureTemplate(app, settings, onProgress) {
+async function ensureTemplate(app, settings, onProgress, stop) {
+	checkStop(stop);
 	const path = normalizePath(TEMPLATE_PATH);
 	const file = app.vault.getAbstractFileByPath(path);
 	const have = file instanceof TFile;
@@ -632,6 +892,7 @@ async function ensureTemplate(app, settings, onProgress) {
 		);
 	}
 
+	checkStop(stop);
 	if (have) await app.vault.process(file, () => text);
 	else {
 		await ensureFolder(app, path.split("/").slice(0, -1).join("/"));
@@ -658,9 +919,9 @@ function apiVerseText(content) {
  * expects (see Bible/README.md) — the in-plugin twin of tools/import-bible.js.
  * `anchor` names chapter files "{Book} {n}.md" with no suffix; exactly one
  * translation per vault may do that. Existing files are always skipped. */
-async function importTranslation(app, spec, onProgress) {
+async function importTranslation(app, spec, onProgress, stop) {
 	const { trans, api, anchor } = spec;
-	const meta = (await fetchJson(`${HELLOAO_API}/${api}/books.json`)).books;
+	const meta = (await fetchJson(`${HELLOAO_API}/${api}/books.json`, stop)).books;
 	const byId = new Map(meta.map((b) => [b.id, b]));
 	const suffix = anchor ? "" : ` (${trans})`;
 	const bookSuffix = ` (${trans})`;
@@ -686,7 +947,7 @@ async function importTranslation(app, spec, onProgress) {
 					const ch = next++;
 					const chPath = `Bible/${trans}/${book}/${book} ${ch}${suffix}.md`;
 					if (app.vault.getAbstractFileByPath(normalizePath(chPath))) { skipped++; continue; }
-					const d = await fetchJson(`${HELLOAO_API}/${api}/${info.id}/${ch}.json`);
+					const d = await fetchJson(`${HELLOAO_API}/${api}/${info.id}/${ch}.json`, stop);
 					const lines = [
 						"---",
 						`tags: [bible, bible/${trans.toLowerCase()}, bible/chapter]`,
@@ -708,6 +969,7 @@ async function importTranslation(app, spec, onProgress) {
 						lines.push(`**${item.number}** ${text} ^${item.number}`, "");
 						verses++;
 					}
+					checkStop(stop);
 					if (await writeIfAbsent(app, chPath, lines.join("\n"))) wrote++;
 				}
 			};
@@ -716,6 +978,7 @@ async function importTranslation(app, spec, onProgress) {
 			const settled = await Promise.allSettled([worker(), worker(), worker(), worker()]);
 			const bad = settled.find((s) => s.status === "rejected");
 			if (bad) throw bad.reason;
+			checkStop(stop);
 
 			// Book-level note — the parser ignores it (no chapter number), links use
 			// it. Written only after every chapter landed, so its presence doubles as
@@ -742,6 +1005,7 @@ async function importTranslation(app, spec, onProgress) {
 			done++;
 			consecutiveFailures = 0;
 		} catch (e) {
+			if (e && e.stopped) throw e;
 			failed.push(book);
 			if (++consecutiveFailures >= 3) {
 				const err = new Error(
@@ -763,25 +1027,29 @@ async function importTranslation(app, spec, onProgress) {
  * the next resume. Returns the build result plus human-readable problems;
  * an empty problems list means setup is finished and the ticket can go.
  */
-async function runSetupPipeline(app, htmlPath, pending, onProgress, layers, settings) {
+async function runSetupPipeline(app, htmlPath, pending, onProgress, layers, settings, stop) {
+	// Before the downloads, not after minutes of them.
+	const badPath = await pagePathProblem(app, htmlPath);
+	if (badPath) throw new Error(badPath);
 	const problems = [];
 	for (const spec of pending) {
 		try {
-			const r = await importTranslation(app, spec, onProgress);
+			const r = await importTranslation(app, spec, onProgress, stop);
 			if (r.failed.length) problems.push(`${spec.trans}: ${r.failed.join(", ")} incomplete`);
 			else onProgress?.(`${spec.trans}: done — ${r.verses.toLocaleString()} verses.`);
 		} catch (e) {
+			if (e && e.stopped) throw e;
 			problems.push(e && e.message ? e.message : String(e));
 		}
 	}
 	// `settings` is how the tag/fingerprint survive the run; without it the template
 	// is still ensured, just not remembered (callers that pass nothing get the old
 	// fetch-if-missing behaviour rather than silently skipping the template).
-	const r = await ensureTemplate(app, settings || {}, onProgress);
+	const r = await ensureTemplate(app, settings || {}, onProgress, stop);
 	if (r === "kept-local") problems.push(`Your edited ${TEMPLATE_PATH} was kept — delete it to take the ${VAULT_TAG} version.`);
 	if (r === "kept-unverified") problems.push(`The ${VAULT_TAG} search template didn't match this release's checksum, so your current one was kept.`);
 	onProgress?.("Building the search page…");
-	const built = await buildSearchIndex(app, htmlPath, onProgress, layers);
+	const built = await buildSearchIndex(app, htmlPath, onProgress, layers, stop);
 	return { built, problems };
 }
 
@@ -1155,7 +1423,7 @@ async function readCommentaryIndexMeta(app) {
  * Extras step offers this when a vault has no church-history data of its own.
  * Validates the shape before writing so a stray 404 HTML body can't land as data;
  * returns the number of calendar days written. */
-async function downloadOnThisDayPack(app) {
+async function downloadOnThisDayPack(app, stop) {
 	const res = await fetchPinned(ONTHISDAY_PACK_URL);
 	const status = res.status ?? 200;
 	if (status >= 400) throw new Error(`On This Day pack not available (HTTP ${status}).`);
@@ -1166,6 +1434,7 @@ async function downloadOnThisDayPack(app) {
 	if (!days.length || !/^\d{2}-\d{2}$/.test(days[0])) {
 		throw new Error("On This Day pack has an unexpected shape — nothing written.");
 	}
+	checkStop(stop);
 	const packPath = normalizePath(ONTHISDAY_PACK_PATH);
 	await ensureFolder(app, packPath.split("/").slice(0, -1).join("/"));
 	await writeVaultText(app, packPath, JSON.stringify(pack));
@@ -1201,7 +1470,7 @@ async function buildChurchHistoryFromVault(app) {
  * Extras step offers it when the vault has no denomination data of its own.
  * Validates the { eras, families, nodes } shape before writing; returns the
  * number of tree nodes written. */
-async function downloadChurchHistoryPack(app) {
+async function downloadChurchHistoryPack(app, stop) {
 	const res = await fetchPinned(CHURCHHISTORY_PACK_URL);
 	const status = res.status ?? 200;
 	if (status >= 400) throw new Error(`Church History pack not available (HTTP ${status}).`);
@@ -1211,6 +1480,7 @@ async function downloadChurchHistoryPack(app) {
 	if (!chShapeOk(pack)) {
 		throw new Error("Church History pack has an unexpected shape — nothing written.");
 	}
+	checkStop(stop);
 	const packPath = normalizePath(CHURCHHISTORY_PACK_PATH);
 	await ensureFolder(app, packPath.split("/").slice(0, -1).join("/"));
 	await writeVaultText(app, packPath, JSON.stringify(pack));
@@ -1230,7 +1500,7 @@ async function downloadChurchHistoryPack(app) {
  * number of entries written. */
 const lexShapeOk = (p) => Array.isArray(p) && p.length > 1000 &&
 	p.every((r) => Array.isArray(r) && r.length === 8 && /^[GH]\d+$/.test(r[0]));
-async function downloadLexiconPack(app) {
+async function downloadLexiconPack(app, stop) {
 	const res = await fetchPinned(LEXICON_PACK_URL);
 	const status = res.status ?? 200;
 	if (status >= 400) throw new Error(`Dictionary pack not available (HTTP ${status}).`);
@@ -1240,6 +1510,7 @@ async function downloadLexiconPack(app) {
 	if (!lexShapeOk(pack)) {
 		throw new Error("Dictionary pack has an unexpected shape — nothing written.");
 	}
+	checkStop(stop);
 	const packPath = normalizePath(LEXICON_PACK_PATH);
 	await ensureFolder(app, packPath.split("/").slice(0, -1).join("/"));
 	await writeVaultText(app, packPath, JSON.stringify(pack));
@@ -1302,7 +1573,7 @@ const plateBodyShapeOk = (d) => !!d && (d.mime === "image/webp" || d.mime === "i
 const historyMapShapeOk = (d) => !!d && Array.isArray(d.ch) && Array.isArray(d.otd) &&
 	d.ch.every((r) => hmRowOk(r, 4)) && d.otd.every((r) => hmRowOk(r, 3));
 
-async function downloadMapsPack(app) {
+async function downloadMapsPack(app, stop) {
 	const fetchJsonPack = async (url, label) => {
 		const res = await fetchPinned(url);
 		const status = res.status ?? 200;
@@ -1315,10 +1586,12 @@ async function downloadMapsPack(app) {
 	// — it just would not be the thing the button promised.
 	const got = [];
 	for (const f of MAP_PACK_FILES) {
+		checkStop(stop);
 		const data = await fetchJsonPack(f.url, f.label);
 		if (!f.check(data)) throw new Error(`${f.label} has an unexpected shape — nothing written.`);
 		got.push({ f, data });
 	}
+	checkStop(stop);
 	await ensureFolder(app, normalizePath(DATA_PATH));
 	for (const { f, data } of got) await writeVaultText(app, normalizePath(f.path), JSON.stringify(data));
 	return got[0].data.p.length;
@@ -1333,7 +1606,7 @@ async function downloadMapsPack(app) {
  * halfway leaves a vault with some unreferenced files and no plates tab — invisible,
  * and repaired by pressing the button again. Writing the index first would instead
  * leave a shelf of plates that open onto an error. */
-async function downloadPlatesPack(app) {
+async function downloadPlatesPack(app, stop) {
 	const res = await fetchPinned(PLATES_INDEX_URL);
 	const status = res.status ?? 200;
 	if (status >= 400) throw new Error(`Plates pack not available (HTTP ${status}).`);
@@ -1344,6 +1617,7 @@ async function downloadPlatesPack(app) {
 
 	await ensureFolder(app, normalizePath(DATA_PATH));
 	for (const p of index.plates) {
+		checkStop(stop);
 		const r = await fetchPinned(platePartUrl(p.i));
 		const st = r.status ?? 200;
 		if (st >= 400) throw new Error(`Plate ${p.i} not available (HTTP ${st}) — nothing added.`);
@@ -1351,8 +1625,10 @@ async function downloadPlatesPack(app) {
 		try { body = r.json ?? JSON.parse(r.text); }
 		catch { throw new Error(`Plate ${p.i} was not valid JSON — nothing added.`); }
 		if (!plateBodyShapeOk(body)) throw new Error(`Plate ${p.i} has an unexpected shape — nothing added.`);
+		checkStop(stop);
 		await writeVaultText(app, normalizePath(platePartPath(p.i)), JSON.stringify(body));
 	}
+	checkStop(stop);
 	await writeVaultText(app, normalizePath(PLATES_INDEX_PATH), JSON.stringify(index));
 	return index.plates.length;
 }
@@ -1364,7 +1640,7 @@ async function downloadPlatesPack(app) {
  * alone would not stop a "Prayers/../.obsidian/plugins/x/main.js" from escaping the
  * folder. A note that already exists is left alone, so a re-download never clobbers
  * a prayer the user has edited. Returns the number of notes actually written. */
-async function downloadPrayersPack(app) {
+async function downloadPrayersPack(app, stop) {
 	const res = await fetchPinned(PRAYERS_PACK_URL);
 	const status = res.status ?? 200;
 	if (status >= 400) throw new Error(`Prayers pack not available (HTTP ${status}).`);
@@ -1388,6 +1664,7 @@ async function downloadPrayersPack(app) {
 	}
 	let written = 0;
 	for (const n of notes) {
+		checkStop(stop);
 		const p = normalizePath(n.path);
 		// Re-check after normalizePath: it is the value actually written to.
 		if (!p.startsWith(PRAYERS_FOLDER + "/") || p.split("/").includes("..")) continue;
@@ -1399,8 +1676,10 @@ async function downloadPrayersPack(app) {
 	return written;
 }
 
-async function buildSearchIndex(app, htmlPath, onProgress, layers) {
+async function buildSearchIndex(app, htmlPath, onProgress, layers, stop) {
 	const vault = app.vault;
+	const badPath = await pagePathProblem(app, htmlPath);
+	if (badPath) throw new Error(badPath);
 	const { translations } = surveyTranslations(app);
 	if (!translations.length) {
 		throw new Error("No Bible text found under Bible/ — download or import a translation first.");
@@ -1531,8 +1810,10 @@ async function buildSearchIndex(app, htmlPath, onProgress, layers) {
 	// text is static, so routine rebuilds stop pushing ~17 MB through iCloud
 	// sync. Sidecars for translations that left the vault are removed.
 	onProgress?.("Writing translation data…");
+	checkStop(stop);
 	await ensureFolder(app, DATA_PATH);
 	for (const t of translations) {
+		checkStop(stop);
 		const p = normalizePath(`${DATA_PATH}/bd-${t}.json`);
 		const json = JSON.stringify(data[t]);
 		const f = vault.getAbstractFileByPath(p);
@@ -1541,7 +1822,7 @@ async function buildSearchIndex(app, htmlPath, onProgress, layers) {
 			// Obsidian's read cache just to compare it. Unreadable → rewrite.
 			let prevJson = null;
 			try { prevJson = await vault.read(f); } catch (e) { /* rewrite */ }
-			if (prevJson !== json) await vault.process(f, () => json);
+			if (prevJson !== json) await writeVaultText(app, f.path, json);
 		} else {
 			await vault.create(p, json);
 		}
@@ -1556,6 +1837,7 @@ async function buildSearchIndex(app, htmlPath, onProgress, layers) {
 		}
 	}
 
+	checkStop(stop);
 	// The article bodies, in the order of the "ad" rows the page carries.
 	const abPath = normalizePath(`${DATA_PATH}/ab.json`);
 	const abFile = vault.getAbstractFileByPath(abPath);
@@ -1564,7 +1846,7 @@ async function buildSearchIndex(app, htmlPath, onProgress, layers) {
 		if (abFile instanceof TFile) {
 			let prev = null;
 			try { prev = await vault.read(abFile); } catch (e) { /* rewrite */ }
-			if (prev !== json) await vault.process(abFile, () => json);
+			if (prev !== json) await writeVaultText(app, abFile.path, json);
 		} else {
 			await vault.create(abPath, json);
 		}
@@ -1657,7 +1939,8 @@ async function buildSearchIndex(app, htmlPath, onProgress, layers) {
 
 	const outPath = normalizePath(htmlPath);
 	const existing = vault.getAbstractFileByPath(outPath);
-	if (existing instanceof TFile) await vault.process(existing, () => html);
+	checkStop(stop);
+	if (existing instanceof TFile) await writeVaultText(app, existing.path, html);
 	else {
 		await ensureFolder(app, outPath.split("/").slice(0, -1).join("/"));
 		await vault.create(outPath, html);
@@ -1729,11 +2012,23 @@ class OnboardingWizard extends Modal {
 			.onClick(() => this.next()));
 	}
 
+	// One tap at a time: checking the page path takes a moment, and a second tap in it
+	// would skip a step.
 	async next() {
+		if (this._stepping) return;
+		this._stepping = true;
+		try { await this.advance(); } finally { this._stepping = false; }
+	}
+
+	async advance() {
 		const step = this.steps()[this.stepIdx];
 		if (step === "locate") {
 			const path = normalizePath((this.data.htmlPath || "").trim());
 			if (!path || path === "/") { new Notice("Enter a vault path for the search HTML."); return; }
+			const at = this.stepIdx;
+			const bad = await pagePathProblem(this.app, path);
+			if (this.stepIdx !== at) return;   // Back was pressed meanwhile
+			if (bad) { new Notice(bad, 10000); return; }
 			this.data.htmlPath = path;
 			this.mode = this.detectExisting(path) ? "connect" : "create";
 		}
@@ -1822,7 +2117,7 @@ class OnboardingWizard extends Modal {
 		c.createEl("p", {
 			text:
 				`Found "${this.data.htmlPath}"${size} — connecting to it. ` +
-				"Nothing in the vault is touched; the next step just confirms a preference.",
+				"It is only rebuilt if you change which layers it includes.",
 		});
 	}
 
@@ -1999,13 +2294,12 @@ class OnboardingWizard extends Modal {
 					.onClick(async () => {
 						b.setButtonText("Downloading…").setDisabled(true);
 						try {
-							const n = await downloadPlatesPack(this.app);
+							const n = await downloadPlatesPack(this.app, this.plugin.setupStop());
 							this.data.layers.places = true;
 							new Notice(`Plates added — ${n} period maps from Shepherd's atlas.`);
 							this.renderStep();
 						} catch (e) {
-							new Notice(e && e.message ? e.message : String(e), 8000);
-							b.setButtonText("Download plates").setDisabled(false);
+							this.packFailed(e, b, "Download plates");
 						}
 					}));
 			}
@@ -2015,17 +2309,22 @@ class OnboardingWizard extends Modal {
 					.onClick(async () => {
 						b.setButtonText("Downloading…").setDisabled(true);
 						try {
-							const n = await PACKS[L.key].dl(this.app);
+							const n = await PACKS[L.key].dl(this.app, this.plugin.setupStop());
 							this.data.layers[L.key] = true;
 							new Notice(PACKS[L.key].done(n));
 							this.renderStep(); // re-detect: now shows as present + on
 						} catch (e) {
-							new Notice(e && e.message ? e.message : String(e), 8000);
-							b.setButtonText("Download pack").setDisabled(false);
+							this.packFailed(e, b, "Download pack");
 						}
 					}));
 			}
 		}
+	}
+
+	// A stopped download (see checkStop) is not a failure to tell the reader about.
+	packFailed(e, button, label) {
+		if (!(e && e.stopped)) new Notice(e && e.message ? e.message : String(e), 8000);
+		button.setButtonText(label).setDisabled(false);
 	}
 
 	render_prefs(c) {
@@ -2205,9 +2504,11 @@ class OnboardingWizard extends Modal {
 			text: "This takes a few minutes per translation. Closing this window won't stop it — a notice appears when everything is ready.",
 		});
 		const setStatus = (t) => { status.setText(t); };
+		const stop = this.plugin.setupStop();
 
 		try {
-			const { built, problems } = await runSetupPipeline(this.app, this.plugin.settings.htmlPath, pending, setStatus, this.plugin.settings.layers, this.plugin.settings);
+			const { built, problems } = await runSetupPipeline(this.app, this.plugin.settings.htmlPath, pending, setStatus, this.plugin.settings.layers, this.plugin.settings, stop);
+			checkStop(stop);
 			await this.plugin.saveSettings();   // persist the template tag/fingerprint
 			this.close();
 			if (problems.length) {
@@ -2228,6 +2529,8 @@ class OnboardingWizard extends Modal {
 			this.plugin.refreshViews();
 			await this.plugin.activateView();
 		} catch (e) {
+			// Cancelled or disabled: whoever did it has said so, and nothing is left to report.
+			if (e && e.stopped) { this.close(); return; }
 			// Ticket stays set: the next launch picks this up automatically.
 			const msg = e && e.message ? e.message : String(e);
 			setStatus("Failed: " + msg);
@@ -2480,29 +2783,22 @@ class BibleSearchView extends ItemView {
 			   Absent file is not an error: it is what a vault looks like before the
 			   first highlight, and the page reads that as "nothing marked yet" rather
 			   than as a failure it should warn about. */
+			const held = { marks: null, seed: null };   // what an old page is known to hold
+			let saving = Promise.resolve();
 			win.bibleSearchLoadMarks = async () => {
 				const f = this.app.vault.getAbstractFileByPath(MARKS_PATH);
-				if (!(f instanceof TFile)) return null;
-				return new TextDecoder().decode(await this.app.vault.readBinary(f));
+				const text = f instanceof TFile ? new TextDecoder().decode(await this.app.vault.readBinary(f)) : null;
+				Object.assign(held, oldPageMarks(win, text === null ? null : parseMarks(text)));
+				return text;
 			};
-			win.bibleSearchSaveMarks = async (json) => {
-				if (typeof json !== "string") throw new Error("Marks must be serialised by the page");
-				// A ceiling rather than a target: the page debounces and writes the whole
-				// file, so a runaway loop there must not be able to fill the vault.
-				if (json.length > MARKS_MAX) throw new Error("Marks file is too large to save");
-				// Parsed, not trusted. The string is deliberately opaque to this end, so
-				// the one thing that CAN be checked is that it is JSON at all. Without
-				// this a page-side bug writes junk that bibleSearchLoadMarks hands back
-				// on the next open, normalizeMarks() refuses it, and the reader's whole
-				// mark set silently reads as empty — with the real marks already gone.
-				// Refusing the write keeps the last good file on disk instead.
-				try { JSON.parse(json); }
-				catch (e) { throw new Error("Marks were not serialisable JSON — nothing written"); }
-				const f = this.app.vault.getAbstractFileByPath(MARKS_PATH);
-				if (f instanceof TFile) { await this.app.vault.process(f, () => json); return; }
-				await ensureFolder(this.app, DATA_PATH);
-				await this.app.vault.create(MARKS_PATH, json);
+			// One at a time: each save is compared with what the one before it left.
+			win.bibleSearchSaveMarks = (json, base) => {
+				const save = saving.then(() => this.saveMarks(json, base, held));
+				saving = save.catch(() => { /* the page is told; the next save still runs */ });
+				return save;
 			};
+			// Tells the page it may hand over edits made before it had read the file.
+			win.bibleSearchSaveMarks.merges = true;
 
 			/* This runs on the iframe's load event, which fires AFTER the page's own
 			   script — so the page's boot-time loadMarks() has already looked for the
@@ -2557,6 +2853,47 @@ class BibleSearchView extends ItemView {
 			},
 			true
 		);
+	}
+
+	/* Merge a page's marks into the file and return the file's new text, which the page
+	 * then shows. `base` is what a current page sends along (see mergeMarks); a page
+	 * from before it existed sends only its marks and ignores the answer, so what it
+	 * holds is tracked here, in `held`, and moves on only once a save has succeeded. */
+	async saveMarks(json, base, held) {
+		if (typeof json !== "string") throw new Error("Marks must be serialised by the page");
+		// A ceiling rather than a target: a runaway loop in the page must not be able
+		// to fill the vault.
+		if (json.length > MARKS_MAX) throw new Error("Marks file is too large to save");
+		let mine, start;
+		try {
+			mine = JSON.parse(json);
+			start = typeof base === "string" ? JSON.parse(base) : null;
+		} catch (e) { throw new Error("Marks were not serialisable JSON — nothing written"); }
+		if (!mine || typeof mine !== "object" || Array.isArray(mine)) throw new Error("Marks were not a marks object — nothing written");
+		if (!start) {
+			const dated = held.marks ? dateMarks(mine, held.marks, Date.now()) : { marks: mine, from: {} };
+			mine = dated.marks;
+			start = { nt: dated.from, seed: held.seed };
+		}
+		const f = this.app.vault.getAbstractFileByPath(MARKS_PATH);
+		let text;
+		if (f instanceof TFile) {
+			// Inside the callback, so the merge is with what is on disk at the moment of
+			// writing. A throw in here writes nothing.
+			await this.app.vault.process(f, (now) => (text = mergeMarks(now, mine, start)));
+		} else {
+			text = mergeMarks(null, mine, start);
+			await ensureFolder(this.app, DATA_PATH);
+			await this.app.vault.create(MARKS_PATH, text);
+		}
+		if (typeof base !== "string") held.marks = mine;
+		return text.replace(/^\uFEFF/, "");   // the page parses it
+	}
+
+	// marks.json changed on disk: another pane saved, or a sync brought it in. A page
+	// without the hook is left alone — it cannot take new marks in while a note is open.
+	marksChanged() {
+		try { this.frame?.contentWindow?.bibleSearchMarksChanged?.(); } catch (e) { /* page gone — fine */ }
 	}
 
 	releaseBlob() {
@@ -2924,9 +3261,10 @@ class BibleSearchSettingTab extends PluginSettingTab {
 	confirmCancelSetup() {
 		const title = "Cancel unfinished setup?";
 		const body =
-			"The remaining downloads won't be resumed. Anything already downloaded stays in your vault, " +
+			"Downloading stops now and won't be resumed. Anything already downloaded stays in your vault, " +
 			"and you can finish the rest at any time by running the setup wizard again.";
 		const commit = async () => {
+			this.plugin.stopSetup();
 			this.plugin.settings.setupDownloads = null;
 			await this.plugin.saveSettings();
 			new Notice("Bible Search: setup cancelled. Run the wizard when you want to finish it.");
@@ -3069,7 +3407,12 @@ class BibleSearchPlugin extends Plugin {
 		this.registerEvent(
 			this.app.vault.on("modify", (file) => {
 				if (file.path === normalizePath(this.settings.htmlPath)) this.refreshViews();
+				if (file.path === MARKS_PATH) this.marksChanged();
 			})
+		);
+		// A sync can bring marks.json in for the first time while a page is open.
+		this.registerEvent(
+			this.app.vault.on("create", (file) => { if (file.path === MARKS_PATH) this.marksChanged(); })
 		);
 
 		// Obsidian fires css-change when the theme flips — carry it into the iframe.
@@ -3087,8 +3430,22 @@ class BibleSearchPlugin extends Plugin {
 		// raw setTimeout, so it's ours to cancel — otherwise a pending tick can fire
 		// against views that are already gone.
 		clearTimeout(this._refreshTimer);
+		clearTimeout(this._marksTimer);
 		this.releaseHtmlBlob();
 		this._unloaded = true;   // an api object someone kept now answers false
+		this.stopSetup();
+	}
+
+	// The flag a setup started now should watch (see checkStop). stopSetup() sets it
+	// and drops it, so whatever starts after a cancel watches a fresh one.
+	setupStop() {
+		if (!this._setupStop) this._setupStop = { stopped: false };
+		return this._setupStop;
+	}
+
+	stopSetup() {
+		this.setupStop().stopped = true;
+		if (!this._unloaded) this._setupStop = null;
 	}
 
 	// ── Shared Blob-URL cache for the generated HTML ─────────────────────────
@@ -3143,10 +3500,12 @@ class BibleSearchPlugin extends Plugin {
 				return;
 			}
 			const notice = new Notice("Bible Search: resuming interrupted setup…", 0);
+			const stop = this.setupStop();
 			try {
 				const { built, problems } = await runSetupPipeline(
 					this.app, this.settings.htmlPath, pending,
-					(t) => notice.setMessage("Bible Search: " + t), this.settings.layers, this.settings);
+					(t) => notice.setMessage("Bible Search: " + t), this.settings.layers, this.settings, stop);
+				checkStop(stop);
 				await this.saveSettings();   // persist the template tag/fingerprint
 				notice.hide();
 				if (problems.length) {
@@ -3161,6 +3520,7 @@ class BibleSearchPlugin extends Plugin {
 				this.refreshViews();
 			} catch (e) {
 				notice.hide();
+				if (e && e.stopped) return;
 				new Notice("Bible Search: resume failed (" + (e && e.message ? e.message : e) + ") — will try again on the next launch.", 10000);
 			}
 		} finally {
@@ -3200,6 +3560,9 @@ class BibleSearchPlugin extends Plugin {
 			if (t === "kept-unverified") new Notice(`The ${VAULT_TAG} search template didn't match this release's checksum, so your current one was kept.`, 10000);
 			const r = await buildSearchIndex(this.app, this.settings.htmlPath, (m) => notice.setMessage(m), this.settings.layers);
 			notice.hide();
+			// The page's own text is often unchanged — verses and article bodies live
+			// beside it — so its modify event cannot be relied on to refresh open views.
+			this.refreshViews();
 			const extras = [
 				r.articles && `${r.articles} articles`,
 				r.topics && `${r.topics} topics`,
@@ -3291,6 +3654,7 @@ class BibleSearchPlugin extends Plugin {
 		// Debounce so open views re-render once, after the writes settle — avoids torn
 		// reads and back-to-back renders.
 		clearTimeout(this._refreshTimer);
+		if (this._unloaded) return;   // a rebuild can outlive the plugin being disabled
 		this._refreshTimer = setTimeout(() => {
 			// The file was rewritten — drop the cached Blob so the re-render reads the
 			// new bytes. (render() also guards on mtime/size; this frees the stale
@@ -3298,6 +3662,16 @@ class BibleSearchPlugin extends Plugin {
 			this.releaseHtmlBlob();
 			for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE)) {
 				if (leaf.view instanceof BibleSearchView) leaf.view.render();
+			}
+		}, 300);
+	}
+
+	// Debounced like refreshViews(): a sync can write a file in several steps.
+	marksChanged() {
+		clearTimeout(this._marksTimer);
+		this._marksTimer = setTimeout(() => {
+			for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE)) {
+				if (leaf.view instanceof BibleSearchView) leaf.view.marksChanged();
 			}
 		}, 300);
 	}
@@ -3346,7 +3720,7 @@ module.exports.__testables = {
 	MAPS_PACK_PATH, BASEMAP_PACK_PATH, MAP_PACK_FILES,
 	surveyTranslations, buildSearchIndex, importTranslation, writeIfAbsent,
 	isTranslationComplete, fetchJson, runSetupPipeline, computePending,
-	readVaultText, writeVaultText,
+	readVaultText, writeVaultText, mergeMarks,
 };
 
 /* nosourcemap */
