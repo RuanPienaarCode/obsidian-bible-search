@@ -54,3 +54,51 @@ This repository's git history was reset on 7 August 2026, so commit
 identifiers from before that date no longer resolve on the main branch.
 The pre-reset history was restored on 8 August 2026 as the branch
 archive/pre-2026-08-07 and as tags under archive/, for reference.
+
+
+MAP DATA
+--------
+
+The maps are drawn from data packs the plugin downloads. Each keeps its
+own licence:
+
+  Places, site scores, modern names and rival sites
+      OpenBible.info Bible Geocoding Data, CC BY 4.0
+      https://www.openbible.info/geo/
+      https://creativecommons.org/licenses/by/4.0/
+      Changed: scores rounded to 0-100, at most three rival sites kept.
+
+  Coastlines, lakes, rivers and modern borders
+      Natural Earth, public domain
+      https://www.naturalearthdata.com/
+
+  Landscape relief
+      NOAA National Centers for Environmental Information, 2022:
+      ETOPO 2022 15 Arc-Second Global Relief Model
+      https://doi.org/10.25921/fd45-gt74, CC0 1.0
+      Changed: drawn as shaded images.
+
+  Roman roads
+      Itiner-e, de Soto, P., Pazout, A., Brughmans, T. et al., 2025
+      https://doi.org/10.5281/zenodo.17122148, CC BY 4.0
+      https://creativecommons.org/licenses/by/4.0/
+      Changed: cut to the Bible world and simplified.
+
+  Kingdoms, tribes and borders of the Bible's eras
+      Drawn for this plugin from the Bible's own town and border lists,
+      Josephus, inscriptions, and two atlases in the public domain:
+      George Adam Smith, Atlas of the Historical Geography of the Holy
+      Land, 1915, and William R. Shepherd, Historical Atlas, 1911.
+      Far edges of the empires: Cliopatria, Seshat Global History
+      Databank, CC BY 4.0
+      https://github.com/Seshat-Global-History-Databank/cliopatria
+      https://creativecommons.org/licenses/by/4.0/
+      Changed: cut to the Bible world, simplified, and joined to the
+      edges drawn for this plugin.
+
+  Little models on the map
+      Painted for this plugin. Where each one stands, and how sure that
+      place is, comes from the OpenBible.info data credited above.
+
+  Period map plates
+      William R. Shepherd, Historical Atlas, 1911, public domain

@@ -136,6 +136,27 @@ for (const [size, name] of [[phone, 'phone'], [tablet, 'tablet']]) {
     ok(inView($('.rv[data-v="35"]')) && !$('.study'), 'closing it stays at the verse');
   }, size);
 }
+test('chart-symbols-stand-at-full-strength', async () => {
+  const strength = (e) => { let n = 1; for (let x = e; x && x.id !== 'chdCanvas'; x = x.parentElement) n *= +getComputedStyle(x).opacity; return n; };
+  const all = (sel) => [...document.querySelectorAll('#chdCanvas ' + sel)];
+  chFam = null;
+  renderChurchHistory('');
+  await sleep(500);
+  const drawn = all('svg path').filter((e) => !e.dataset.c);
+  ok(drawn.length > 5, 'symbols are drawn on the chart: ' + drawn.length);
+  eq(drawn.filter((e) => strength(e) < 0.5).length, 0, 'faded symbols with no filter');
+  const d = chData(), fam = d.nodes.find((n) => n.kind !== 'event' && d.nodes.some((k) => k.family === n.family && (k.parents || []).includes(n.id))).family;
+  chFam = fam;
+  chApplyFilter('');
+  await sleep(500);                              // the boxes fade
+  const inFam = (id) => d.byId[id].family === fam;
+  const lines = all('path').filter((e) => e.dataset.c), out = lines.filter((e) => !inFam(e.dataset.c) && !inFam(e.dataset.p)), kept = lines.filter((e) => inFam(e.dataset.c) && inFam(e.dataset.p));
+  ok(out.length > 5 && kept.length > 0, `lines of other families and its own: ${out.length}, ${kept.length}`);
+  eq([out.filter((e) => strength(e) > 0.2).length, kept.filter((e) => strength(e) < 0.2).length], [0, 0], 'other families’ lines dim, its own do not');
+  const boxes = d.nodes.filter((n) => n.family !== fam).map((n) => document.getElementById('ch-' + n.id));
+  eq(boxes.filter((e) => strength(e) > 0.2).length, 0, 'other families’ boxes dim');
+  chFam = null;
+});
 test('phone-second-verse-above-a-tall-card-does-not-jump', async () => {
   await openVerse('KJV', JOHN, 3, 5);
   await sleep(100);
@@ -230,6 +251,7 @@ function toolkit(base) {
     'Topics/Shepherding.md': '# Shepherding\n\nThe shepherd’s crook guides the flock.\n',
     'Bible/search-data/lex-meta.json': '{"n":1,"hebrew":1,"greek":0}',
     'Bible/search-data/lex.json': JSON.stringify([['H7782', 'שׁוֹפָר', 'shofar', 'sho-far', '', "a cornet or curved horn, the ram's horn", 'cornet, trumpet', '']]),
+    'Bible/church-history.json': fs.readFileSync(path.resolve(path.dirname(TEMPLATE), '..', 'data', 'church-history.json'), 'utf8'),
     'Bible/search-data/bx.json': '{}', 'Bible/search-data/cm-42.json': '{}',
     'Bible/search-data/xr.json': '{}',
   });

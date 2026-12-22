@@ -113,6 +113,7 @@ const FILES = {
   journeys: { j: [{ name: 'a', stops: [place, place] }] },
   'history-map': { ch: [], otd: [] },
   allotments: { a: [{ tribe: 'a', ch: 1, points: [place] }] },
+  ...require('./helpers/map-packs.cjs'),
   plates: { plates: [0, 1].map((i) => ({ i, title: 'a', w: 1, h: 1, books: [] })) },
   'plate-0': { mime: 'image/webp', data: 'A'.repeat(600) },
   'plate-1': { mime: 'image/webp', data: 'A'.repeat(600) },

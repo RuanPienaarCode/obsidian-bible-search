@@ -89,20 +89,25 @@ async function vaultFrom({ files = {}, settings: saved = {}, tpl = template('old
   return { vault, p, page: () => vault._store.get(PAGE), read: (f) => vault._store.get(f) };
 }
 const fnv = (s) => { let h = 0x811c9dc5; for (const c of s) { h ^= c.charCodeAt(0); h = Math.imul(h, 0x01000193); } return (h >>> 0).toString(16); };
-const settle = async () => { for (let i = 0; i < 40; i++) await new Promise((r) => setImmediate(r)); };
 async function view(p) {
   const v = new mod.BibleSearchView({}, p);
   v.app = p.app; v.plugin = p; v.renderGen = 0;
-  await v.render(); await settle();
+  // The bar comes after the page: the view looks at the files first. When that look is over the bar is there, or there is none.
+  const offer = v.offerUpdate;
+  let looked = null;
+  v.offerUpdate = (gen) => (looked = offer.call(v, gen));
+  await v.render();
+  t.ok(looked, 'the view looks for an update');
+  await looked;
   const bar = find(v.contentEl, 'bible-search-update');
-  return { frame: all(v.contentEl).some((e) => e.tag === 'iframe'), bar, text: () => bar.kids[0].text, press: async () => { await bar.kids[1].on.click(); await settle(); }, buttons: bar ? bar.kids.filter((k) => k.tag === 'button').length : 0 };
+  return { frame: all(v.contentEl).some((e) => e.tag === 'iframe'), bar, text: () => bar.kids[0].text, press: async () => { await bar.kids[1].on.click(); }, buttons: bar ? bar.kids.filter((k) => k.tag === 'button').length : 0 };
 }
 async function wizard(p, mode, step) {
   const w = new mod.OnboardingWizard(p.app, p);
   w.plugin = p; w.stepIdx = 1;
   await w.next();
   t.eq(w.mode, mode, 'the wizard is in this mode');
-  if (step) { w.stepIdx = w.steps().indexOf(step); settings = []; w.renderStep(); await settle(); }
+  if (step) { w.stepIdx = w.steps().indexOf(step); settings = []; w.renderStep(); await p.packStates(); await new Promise((r) => setImmediate(r)); }   // the update buttons join their rows once the files were looked at
   return w;
 }
 const row = (name) => settings.filter((s) => s.name && s.name.startsWith(name)).pop();
@@ -255,6 +260,7 @@ const PACKS = Object.fromEntries(Object.entries({
   plates: { plates: [0, 1].map((i) => ({ i, title: 'a', w: 1, h: 1, books: [] })) },
   'plate-0': { mime: 'image/webp', data: 'A'.repeat(600) }, 'plate-1': { mime: 'image/webp', data: 'C'.repeat(600) },
   'church-history': { eras: [], families: [], nodes: [{}] },
+  ...require('./helpers/map-packs.cjs'),
 }).map(([name, v]) => [`data/${name}.json`, JSON.stringify(v)]));
 const packFiles = (key) => T.EXTRA_PACKS.find((x) => x.key === key).files();
 for (const [key, label, at, rel] of [
@@ -347,7 +353,9 @@ test('extras-from-before-the-record-are-known-by-their-content', async () => {
   T.PUBLISHED_BEFORE_RECORDS[OTD] = kept + ' ' + (await T.sha256Hex(bytes(day('old')))).slice(0, 16);
   try { t.eq([await state(day('old')), await state(day('new')), await state(day('mine'))], ['old', 'current', 'edited'], 'published, pinned, changed'); }
   finally { T.PUBLISHED_BEFORE_RECORDS[OTD] = kept; }
-  for (const [rel, pin] of Object.entries(realPins)) if (/^data\/(?!prayers)/.test(rel)) {
+  // The files the plugin downloaded before it kept a record. The map's newer ones came later and are always recorded.
+  const later = Object.keys(require('./helpers/map-packs.cjs')).map((id) => `data/${id}.json`);
+  for (const rel of Object.keys(realPins)) if (/^data\/(?!prayers)/.test(rel) && !later.includes(rel)) {
     t.ok(kept && T.PUBLISHED_BEFORE_RECORDS[rel].split(' ').every((h) => /^[0-9a-f]{16}$/.test(h)), rel + ' is listed');
   }
   t.ok(T.PRAYERS_BEFORE_RECORDS.paths.length === 640 && T.PRAYERS_BEFORE_RECORDS.last.length === 640, 'and all 80 prayers');
@@ -358,6 +366,104 @@ test('maps-from-before-a-file-was-added-count-as-old', async () => {
   await serve({ ...served, ...Object.fromEntries(T.MAP_PACK_FILES.slice(0, 2).map((f) => [f.url.slice(T.RAW.length + 1), 'x'])) });
   p.settings.packs = Object.fromEntries(T.MAP_PACK_FILES.slice(0, 2).map((f) => [f.path, T.PINNED_SHA256[f.url.slice(T.RAW.length + 1)]]));
   t.eq(await T.packState(p.app, p.settings, T.EXTRA_PACKS.find((x) => x.key === 'places')), 'old', 'the missing ones are an update');
+});
+/* The map's newer files. An older install has the first six, untouched. */
+const NEW_MAPS = Object.keys(require('./helpers/map-packs.cjs')), idOf = (f) => f.path.slice('Bible/search-data/'.length, -5);
+const olderMaps = async (v = '') => {
+  const six = packFiles('places').filter((f) => !NEW_MAPS.includes(idOf(f)));
+  const files = Object.fromEntries(six.map((f) => [f.path, v + PACKS[f.rel]]));
+  const packs = Object.fromEntries(await Promise.all(six.map(async (f) => [f.path, await T.sha256Hex(bytes(files[f.path]))])));
+  const made = await vaultFrom({ files, settings: { templateTag: T.VAULT_TAG, packs } });
+  await serve({ ...served, ...PACKS });
+  return { ...made, files };
+};
+const maps = (vault) => Object.fromEntries([...vault._store].filter(([f]) => packFiles('places').some((x) => x.path === f)));
+test('a-new-install-gets-every-map-file', async () => {
+  t.eq(packFiles('places').map(idOf).filter((id) => NEW_MAPS.includes(id)).sort(), [...NEW_MAPS].sort(), 'the newer files are part of Maps');
+  const { vault, p, read } = await vaultFrom({ settings: { templateTag: T.VAULT_TAG } });
+  await serve({ ...served, ...PACKS });
+  await p.installPack(T.EXTRA_PACKS.find((x) => x.key === 'places'));
+  for (const f of packFiles('places')) t.eq(read(f.path), PACKS[f.rel], f.rel);
+  t.eq(vault._writes.length, 13, 'each written once');
+  t.eq((await p.packStates()).places, 'current', 'and nothing more to fetch');
+});
+test('older-maps-are-offered-the-new-files-and-stay-until-then', async () => {
+  const { vault, p, page, files, read } = await olderMaps(), before = page();
+  const v = await view(p);
+  t.ok(v.bar && v.frame && /newer version of these extras: Maps\./.test(v.text()), v.bar && v.text());
+  t.eq([asked.length, vault._writes.length, page(), maps(vault)], [0, 0, before, files], 'nothing is touched before the button');
+  await v.press();
+  for (const f of packFiles('places')) t.eq(read(f.path), PACKS[f.rel], f.rel);
+  t.ok(!(await view(p)).bar, 'and then there is nothing to say');
+});
+test('a-map-download-that-is-cut-off-changes-nothing', async () => {
+  for (const f of packFiles('places')) {
+    const { vault, p, files } = await olderMaps('older ');
+    during(f.rel, () => { throw new Error('net::ERR_CONNECTION_RESET'); });
+    await (await view(p)).press();
+    t.eq(maps(vault), files, 'cut off at ' + f.rel);
+    t.ok(notices.some((m) => /Maps could not/.test(m)), notices.join('|'));
+    t.ok(/Maps/.test((await view(p)).text()), 'it is offered again');
+  }
+});
+test('map-files-that-belong-together-arrive-together-or-not-at-all', async () => {
+  for (const fresh of [true, false]) for (let n = 1; n <= 13; n++) {
+    const { vault, p, files } = fresh ? { ...await vaultFrom({ settings: { templateTag: T.VAULT_TAG } }), files: {} } : await olderMaps('older ');
+    await serve({ ...served, ...PACKS });
+    const real = { create: vault.create, process: vault.process, modify: vault.modify };
+    let count = 0, failed = null;
+    const full = (name, at) => async function (f, x) {
+      if (packFiles('places').some((q) => q.path === at(f))) { if (failed === at(f) || !failed && ++count === n) { failed = at(f); throw new Error('ENOSPC'); } }
+      return real[name].call(this, f, x);
+    };
+    vault.create = full('create', (f) => f); vault.process = full('process', (f) => f.path); vault.modify = full('modify', (f) => f.path);
+    let err = null;
+    try { await p.installPack(T.EXTRA_PACKS.find((x) => x.key === 'places')); } catch (e) { err = e; }
+    Object.assign(vault, real);
+    t.ok(err && /ENOSPC/.test(err.message), `the failure at write ${n} is told: ${err}`);
+    t.eq(maps(vault), files, `nothing new stays after write ${n} failed, ${fresh ? 'on a new install' : 'over older maps'}`);
+  }
+});
+// Writing `at` fails, for as long as it is asked.
+const noRoomFor = (vault, ...paths) => { for (const name of ['create', 'process', 'modify']) { const real = vault[name]; vault[name] = async function (f, x) { if (paths.some((x) => x === (f.path || f))) throw new Error('ENOSPC'); return real.call(this, f, x); }; } };
+const installMaps = async (p, replace) => { try { await p.installPack(T.EXTRA_PACKS.find((x) => x.key === 'places'), undefined, replace); return null; } catch (e) { return e; } };
+test('a-map-file-the-vault-has-not-listed-yet-is-put-back-too', async () => {
+  const { vault, p, files, read } = await olderMaps('older '), bw = 'Bible/search-data/bw.json';
+  vault._hideFromIndex(bw); noRoomFor(vault, 'Bible/search-data/me.json');
+  t.ok(/ENOSPC/.test(await installMaps(p)), 'the failure is told');
+  t.eq(read(bw), files[bw], 'the older file is back');
+});
+test('a-map-file-that-cannot-be-read-stops-the-download-before-it-writes', async () => {
+  const { vault, p, files } = await olderMaps('older ');
+  vault._unreadable.add('Bible/search-data/al.json');
+  t.ok(/can't be read yet/.test(await installMaps(p, true)), 'and that is said');
+  t.eq([maps(vault), vault._writes.length], [files, 0], 'nothing is written');
+});
+test('a-map-file-that-cannot-be-put-back-is-told', async () => {
+  const { vault, p } = await olderMaps('older ');
+  noRoomFor(vault, 'Bible/search-data/me.json');
+  const next = vault.process, seen = {};
+  vault.process = async function (f, x) { if (f.path === T.MAPS_PACK_PATH && seen[f.path]) throw new Error('ENOSPC'); seen[f.path] = 1; return next.call(this, f, x); };
+  vault.modify = async () => { throw new Error('ENOSPC'); };
+  t.ok(/ENOSPC.*Download the maps again/.test(await installMaps(p)), 'the reader is told what to do');
+});
+test('a-little-picture-never-waits-for-its-list-nor-a-list-for-its-pictures', async () => {
+  // Killed between two writes nothing can be put back, so the pictures go first: a list without them is never there.
+  const order = packFiles('places').map(idOf);
+  t.ok(order.indexOf('mi') < order.indexOf('me'), order.join());
+});
+test('a-map-file-of-the-wrong-shape-is-refused', async () => {
+  const good = require('./helpers/map-packs.cjs');
+  const wrong = { mg: [{ g: [1] }, { h: 5 }, { a: null }], rl: [{ mime: 'text/html' }, { b: [0, 0, 1] }, { data: '"><script>' }], rw: [{ w: 0 }, { b: null }],
+    rd: [{ r: [] }, { r: [[1, ['x']]] }, { r: [[1]] }], rm: [{ maps: [] }, { maps: [{ id: 'a' }] }, { arcs: [['x']] }, { eras: 'a' }], mi: [{ mime: 'image/svg+xml' }, { cells: [] }, { foot: null }], me: [{ e: [{}] }, { at: null }, { h: 1 }] };
+  for (const id of NEW_MAPS) for (const change of [...wrong[id], { v: 2 }]) {
+    const { vault, p, files } = await olderMaps('older ');
+    await serve({ ...served, [`data/${id}.json`]: JSON.stringify({ ...good[id], ...change }) });
+    let err = null;
+    try { await p.installPack(T.EXTRA_PACKS.find((x) => x.key === 'places')); } catch (e) { err = e; }
+    t.ok(err && /unexpected shape/.test(err.message), `${id} with ${JSON.stringify(change)}: ${err}`);
+    t.eq(maps(vault), files, 'and nothing is written');
+  }
 });
 test('failed-extra-does-not-stop-the-page', async () => {
   const at = T.ONTHISDAY_PACK_PATH, { p, read, page } = await vaultFrom({ files: { [at]: day('old') }, settings: { ...await recorded(OTD, at, day('old')), templateTag: 'v1.2.40' } });

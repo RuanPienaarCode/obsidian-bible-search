@@ -41,6 +41,11 @@ const MARKS_MAX = 4e6;
      jr           the journeys — ordered stops, resolved to the place table
      hm           where each church branch began, and where each dated day happened
      al           the places Joshua names for each tribe's allotment
+     mg           how sure each place is, its modern name and rival sites
+     rl, rw       the shaded landscape: the Land, and the Bible world
+     rd           Roman roads
+     rm           kingdoms and borders, era by era
+     me, mi       the little models: what each one is, and their pictures
      il-<0–65>    Hebrew/Greek word-by-word tagged text, per book
      cm-<0–65>    chapter commentary, per book
      cmx          the searchable index over all of that commentary
@@ -52,7 +57,7 @@ const MARKS_MAX = 4e6;
    path, and the page is a same-origin iframe. Ours or not, nothing coming out of
    an iframe gets to name an arbitrary file. Book numbers are bounded to 0–65
    rather than \d+ so "il-999" is refused at the gate, not at the file lookup. */
-const PAYLOAD_ID = /^(?:bd-[A-Za-z0-9]{1,24}|ab|lex|xr|xa|bx|mp|bm|bw|jr|hm|al|pl|cmx|pl-(?:[0-9]|[1-9][0-9])|(?:il|cm)-(?:[0-9]|[1-5][0-9]|6[0-5]))$/;
+const PAYLOAD_ID = /^(?:bd-[A-Za-z0-9]{1,24}|ab|lex|xr|xa|bx|mp|bm|bw|jr|hm|al|pl|mg|rl|rw|rd|rm|me|mi|cmx|pl-(?:[0-9]|[1-9][0-9])|(?:il|cm)-(?:[0-9]|[1-5][0-9]|6[0-5]))$/;
 const payloadLabel = (id) =>
 	id.startsWith("bd-") ? `${id.slice(3)} verse data`
 	: id === "lex" ? "Dictionary"
@@ -65,6 +70,13 @@ const payloadLabel = (id) =>
 	: id === "jr" ? "Journey data"
 	: id === "hm" ? "History map data"
 	: id === "al" ? "Tribal allotment data"
+	: id === "mg" ? "Map place details"
+	: id === "rl" ? "Map landscape of the Land"
+	: id === "rw" ? "Map landscape of the Bible world"
+	: id === "rd" ? "Map of Roman roads"
+	: id === "rm" ? "Map borders"
+	: id === "me" ? "Map model list"
+	: id === "mi" ? "Map model pictures"
 	: id === "pl" ? "Atlas plate index"
 	: id.startsWith("pl-") ? "Atlas plate"
 	: id === "cmx" ? "Commentary index"
@@ -489,10 +501,18 @@ const MAP_PACK_FILES = [
 	{ url: `${RAW}/data/journeys.json`, path: `${DATA_PATH}/jr.json`, label: "Journeys pack", check: (d) => journeysShapeOk(d) },
 	{ url: `${RAW}/data/history-map.json`, path: `${DATA_PATH}/hm.json`, label: "History map pack", check: (d) => historyMapShapeOk(d) },
 	{ url: `${RAW}/data/allotments.json`, path: `${DATA_PATH}/al.json`, label: "Allotments pack", check: (d) => allotmentsShapeOk(d) },
+	{ url: `${RAW}/data/mg.json`, path: `${DATA_PATH}/mg.json`, label: "Place details pack", check: (d) => placeDetailsShapeOk(d) },
+	{ url: `${RAW}/data/rl.json`, path: `${DATA_PATH}/rl.json`, label: "Landscape pack", check: (d) => landscapeShapeOk(d) },
+	{ url: `${RAW}/data/rw.json`, path: `${DATA_PATH}/rw.json`, label: "Wide landscape pack", check: (d) => landscapeShapeOk(d) },
+	{ url: `${RAW}/data/rd.json`, path: `${DATA_PATH}/rd.json`, label: "Roads pack", check: (d) => roadsShapeOk(d) },
+	{ url: `${RAW}/data/rm.json`, path: `${DATA_PATH}/rm.json`, label: "Borders pack", check: (d) => bordersShapeOk(d) },
+	// The pictures before the list that points into them.
+	{ url: `${RAW}/data/mi.json`, path: `${DATA_PATH}/mi.json`, label: "Model pictures pack", check: (d) => modelPicturesShapeOk(d) },
+	{ url: `${RAW}/data/me.json`, path: `${DATA_PATH}/me.json`, label: "Models pack", check: (d) => modelsShapeOk(d) },
 ];
 
 /* The plates are their own pack, deliberately NOT part of MAP_PACK_FILES.
- * Everything above is vector and the six files together are ~1.2 MB; the plates are
+ * The thirteen files above are ~1.7 MB together; the plates are
  * scans of a 1911 atlas and the ten together are ~5.4 MB. Folding them in would mean
  * every vault that wanted a coastline paid five times over for photographs it never
  * asked for. Separate button, separate decision. */
@@ -1591,6 +1611,50 @@ const plateBodyShapeOk = (d) => !!d && (d.mime === "image/webp" || d.mime === "i
 const historyMapShapeOk = (d) => !!d && Array.isArray(d.ch) && Array.isArray(d.otd) &&
 	d.ch.every((r) => hmRowOk(r, 4)) && d.otd.every((r) => hmRowOk(r, 3));
 
+/* The map's newer packs. Each carries a version, and the page reads version 1. */
+const shaped = (d) => !!d && d.v === 1;
+const sizeOk = (d) => d.w > 0 && d.h > 0;
+const numbersOk = (a, n) => Array.isArray(a) && (n === undefined || a.length === n) && a.every(Number.isFinite);
+const placeDetailsShapeOk = (d) => shaped(d) && typeof d.h === "string" && !!d.a && typeof d.a === "object" &&
+	Array.isArray(d.g) && Array.isArray(d.m) && d.g.length > 100 && d.g.length === d.n && d.m.length === d.n;
+const landscapeShapeOk = (d) => shaped(d) && sizeOk(d) && numbersOk(d.b, 4) && plateBodyShapeOk(d);
+const roadsShapeOk = (d) => shaped(d) && Array.isArray(d.r) && d.r.length > 0 &&
+	d.r.every((x) => Array.isArray(x) && Number.isInteger(x[0]) && numbersOk(x[1]));
+const bordersShapeOk = (d) => shaped(d) && d.q > 0 && Array.isArray(d.eras) && Array.isArray(d.arcs) && d.arcs.every((a) => numbersOk(a)) &&
+	Array.isArray(d.maps) && d.maps.length > 0 &&
+	d.maps.every((m) => m && typeof m.id === "string" && typeof m.t === "string" && Number.isInteger(m.e) && Array.isArray(m.b) && Array.isArray(m.r));
+const modelPicturesShapeOk = (d) => shaped(d) && sizeOk(d) && d.big > 0 && d.small > 0 && numbersOk(d.foot, 2) &&
+	Array.isArray(d.cells) && d.cells.length > 0 && plateBodyShapeOk(d);
+const modelsShapeOk = (d) => shaped(d) && typeof d.h === "string" && Array.isArray(d.at) && Array.isArray(d.x) &&
+	Array.isArray(d.e) && d.e.length > 0 && d.e.every((e) => e && typeof e.id === "string" && typeof e.k === "string" && typeof e.t === "string");
+
+/* Writes all of `files`, or none: some only make sense beside each other (the place
+ * details and the models count places by their row in mp.json). When one cannot be
+ * written, those before it are put back as they were. */
+async function writeTogether(app, files) {
+	const before = [];
+	for (const { path } of files) {
+		// On disk but not listed yet (still syncing in): only the adapter can see it.
+		try { before.push({ path, text: vaultFileAt(app, path) ? await readVaultText(app, path) : await app.vault.adapter.exists(path) ? await app.vault.adapter.read(path) : null }); }
+		catch (e) { throw new Error(`${path} can't be read yet. It may still be syncing, so nothing was changed. Try again in a moment.`); }
+	}
+	let begun = 0;
+	try {
+		for (const { path, text } of files) { begun++; await writeVaultText(app, path, text); }
+	} catch (e) {
+		let left = false;
+		for (const { path, text } of before.slice(0, begun).reverse()) {
+			try {
+				const f = vaultFileAt(app, path);
+				if (text !== null) await writeVaultText(app, path, text);
+				else if (f) await app.vault.delete(f);
+			} catch (x) { if (path !== files[begun - 1].path) left = true; console.warn(`Bible Search: ${path} couldn't be put back —`, x); }
+		}
+		if (left) throw new Error(`${e && e.message || e}. Some map files are new and some are old now. Download the maps again when there is room.`);
+		throw e;
+	}
+}
+
 async function downloadMapsPack(app, stop, settings, update, check) {
 	const fetchJsonPack = async (url, label) => {
 		const res = await fetchPinned(url);
@@ -1612,7 +1676,7 @@ async function downloadMapsPack(app, stop, settings, update, check) {
 	if (check) await check();
 	checkStop(stop);
 	await ensureFolder(app, normalizePath(DATA_PATH));
-	for (const { f, text } of got) await writeVaultText(app, normalizePath(f.path), text);
+	await writeTogether(app, got.map(({ f, text }) => ({ path: normalizePath(f.path), text })));
 	return got[0].data.p.length;
 }
 
@@ -2101,7 +2165,7 @@ async function buildSearchIndex(app, htmlPath, onProgress, layers, stop, setting
 	   tagged text vendored outside the vault, which neither builder can reach), so
 	   an in-app rebuild must leave them exactly as it found them — which is also
 	   why the stale-sidecar sweep further up is scoped to bd-* alone. */
-	const STUDY = { xr: false, xa: false, bx: false, mp: false, bm: false, bw: false, jr: false, hm: false, al: false, pl: false, il: [], cm: [] };
+	const STUDY = { xr: false, xa: false, bx: false, mp: false, bm: false, bw: false, jr: false, hm: false, al: false, pl: false, mg: false, rl: false, rw: false, rd: false, rm: false, me: false, mi: false, il: [], cm: [] };
 	const studyDir = vault.getAbstractFileByPath(normalizePath(DATA_PATH));
 	if (studyDir instanceof TFolder) {
 		for (const c of studyDir.children) {
@@ -2122,6 +2186,11 @@ async function buildSearchIndex(app, htmlPath, onProgress, layers, stop, setting
 			   one at a time when a reader opens that plate, so listing them here would
 			   claim the page loads megabytes it never touches. */
 			if (c.name === "pl.json") { STUDY.pl = on("places"); continue; }
+			/* The Atlas's own packs: site grades, the two relief images, Roman roads,
+			   kingdoms and little models. Each
+			   is optional — without them the same map draws flat and ungraded. */
+			const at = c.name.match(/^(mg|rl|rw|rd|rm|me|mi)\.json$/);
+			if (at) { STUDY[at[1]] = on("places"); continue; }
 			const il = c.name.match(/^il-(\d+)\.json$/);
 			if (il && on("interlinear")) { STUDY.il.push(Number(il[1])); continue; }
 			const cm = c.name.match(/^cm-(\d+)\.json$/);
@@ -3038,6 +3107,11 @@ class BibleSearchView extends ItemView {
 				// once there — no copy lingering in Obsidian's read cache.
 				return new TextDecoder().decode(await this.app.vault.readBinary(f));
 			};
+
+			// The map links a place to its note only where there is one. Yes or no, for a
+			// note's path without its .md; nothing is read.
+			win.bibleSearchHasNote = (path) => typeof path === "string" && path.length < 300
+				&& this.app.vault.getAbstractFileByPath(normalizePath(path + ".md")) instanceof TFile;
 
 			/* The reader's own marks — highlights, bookmarks and verse notes — are the
 			   one thing that travels the other way, out of the page and into the vault.
@@ -4086,6 +4160,7 @@ module.exports.__testables = {
 	EXTRA_PACKS, packState, isOlderTag, markOf, PUBLISHED_BEFORE_RECORDS, PRAYERS_BEFORE_RECORDS,
 	readLexiconMeta, downloadLexiconPack, lexShapeOk, LEXICON_PACK_PATH, LEXICON_META_PATH,
 	downloadMapsPack, mapsShapeOk, basemapShapeOk, journeysShapeOk, historyMapShapeOk, allotmentsShapeOk,
+	placeDetailsShapeOk, landscapeShapeOk, roadsShapeOk, bordersShapeOk, modelPicturesShapeOk, modelsShapeOk,
 	downloadPlatesPack, platesShapeOk, plateBodyShapeOk, PLATES_INDEX_PATH, platePartPath,
 	MAPS_PACK_PATH, BASEMAP_PACK_PATH, MAP_PACK_FILES,
 	surveyTranslations, buildSearchIndex, importTranslation, writeIfAbsent,
