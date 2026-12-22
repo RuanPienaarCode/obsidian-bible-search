@@ -56,6 +56,7 @@ const deviceOfPath = (path) => {
      rl, rw       the shaded landscape: the Land, and the Bible world
      rd           Roman roads
      rm           kingdoms and borders, era by era
+     em           the same with the empires round them; the page reads it before rm
      me, mi       the little models: what each one is, and the pictures that older pages show
      il-<0–65>    Hebrew/Greek word-by-word tagged text, per book
      cm-<0–65>    chapter commentary, per book
@@ -68,7 +69,7 @@ const deviceOfPath = (path) => {
    path, and the page is a same-origin iframe. Ours or not, nothing coming out of
    an iframe gets to name an arbitrary file. Book numbers are bounded to 0–65
    rather than \d+ so "il-999" is refused at the gate, not at the file lookup. */
-const PAYLOAD_ID = /^(?:bd-[A-Za-z0-9]{1,24}|ab|lex|xr|xa|bx|mp|bm|bw|jr|hm|al|pl|mg|rl|rw|rd|rm|me|mi|cmx|pl-(?:[0-9]|[1-9][0-9])|(?:il|cm)-(?:[0-9]|[1-5][0-9]|6[0-5]))$/;
+const PAYLOAD_ID = /^(?:bd-[A-Za-z0-9]{1,24}|ab|lex|xr|xa|bx|mp|bm|bw|jr|hm|al|pl|mg|rl|rw|rd|rm|em|me|mi|cmx|pl-(?:[0-9]|[1-9][0-9])|(?:il|cm)-(?:[0-9]|[1-5][0-9]|6[0-5]))$/;
 const payloadLabel = (id) =>
 	id.startsWith("bd-") ? `${id.slice(3)} verse data`
 	: id === "lex" ? "Dictionary"
@@ -86,6 +87,7 @@ const payloadLabel = (id) =>
 	: id === "rw" ? "Map landscape of the Bible world"
 	: id === "rd" ? "Map of Roman roads"
 	: id === "rm" ? "Map borders"
+	: id === "em" ? "Map borders and empires"
 	: id === "me" ? "Map model list"
 	: id === "mi" ? "Map model pictures"
 	: id === "pl" ? "Atlas plate index"
@@ -524,6 +526,9 @@ const MAP_PACK_FILES = [
 	{ url: `${RAW}/data/rw.json`, path: `${DATA_PATH}/rw.json`, label: "Wide landscape pack", check: (d) => landscapeShapeOk(d) },
 	{ url: `${RAW}/data/rd.json`, path: `${DATA_PATH}/rd.json`, label: "Roads pack", check: (d) => roadsShapeOk(d) },
 	{ url: `${RAW}/data/rm.json`, path: `${DATA_PATH}/rm.json`, label: "Borders pack", check: (d) => bordersShapeOk(d) },
+	// The page reads em and falls back to rm. A new name, not a new rm.json: 1.3.0 and 1.4.0 know that file
+	// by its checksum and would put the old one back. rm stays for them, as mi does below.
+	{ url: `${RAW}/data/em.json`, path: `${DATA_PATH}/em.json`, label: "Borders and empires pack", check: (d) => bordersShapeOk(d) },
 	// The pictures before the list that points into them. The page now draws its own; these stay for a
 	// device on an older version, which shows them and calls Maps outdated without them.
 	{ url: `${RAW}/data/mi.json`, path: `${DATA_PATH}/mi.json`, label: "Model pictures pack", check: (d) => modelPicturesShapeOk(d) },
@@ -531,7 +536,7 @@ const MAP_PACK_FILES = [
 ];
 
 /* The plates are their own pack, deliberately NOT part of MAP_PACK_FILES.
- * The thirteen files above are ~1.7 MB together; the plates are
+ * The fourteen files above are ~1.9 MB together; the plates are
  * scans of a 1911 atlas and the ten together are ~5.4 MB. Folding them in would mean
  * every vault that wanted a coastline paid five times over for photographs it never
  * asked for. Separate button, separate decision. */
@@ -2761,7 +2766,7 @@ async function buildSearchIndex(app, htmlPath, onProgress, layers, stop, setting
 	   tagged text vendored outside the vault, which neither builder can reach), so
 	   an in-app rebuild must leave them exactly as it found them — which is also
 	   why the stale-sidecar sweep further up is scoped to bd-* alone. */
-	const STUDY = { xr: false, xa: false, bx: false, mp: false, bm: false, bw: false, jr: false, hm: false, al: false, pl: false, mg: false, rl: false, rw: false, rd: false, rm: false, me: false, mi: false, il: [], cm: [] };
+	const STUDY = { xr: false, xa: false, bx: false, mp: false, bm: false, bw: false, jr: false, hm: false, al: false, pl: false, mg: false, rl: false, rw: false, rd: false, rm: false, em: false, me: false, mi: false, il: [], cm: [] };
 	const studyDir = vault.getAbstractFileByPath(normalizePath(DATA_PATH));
 	if (studyDir instanceof TFolder) {
 		for (const c of studyDir.children) {
@@ -2785,7 +2790,7 @@ async function buildSearchIndex(app, htmlPath, onProgress, layers, stop, setting
 			/* The Atlas's own packs: site grades, the two relief images, Roman roads,
 			   kingdoms and little models. Each
 			   is optional — without them the same map draws flat and ungraded. */
-			const at = c.name.match(/^(mg|rl|rw|rd|rm|me|mi)\.json$/);
+			const at = c.name.match(/^(mg|rl|rw|rd|rm|em|me|mi)\.json$/);
 			if (at) { STUDY[at[1]] = on("places"); continue; }
 			const il = c.name.match(/^il-(\d+)\.json$/);
 			if (il && on("interlinear")) { STUDY.il.push(Number(il[1])); continue; }

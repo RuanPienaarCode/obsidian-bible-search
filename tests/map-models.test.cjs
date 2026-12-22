@@ -206,7 +206,8 @@ function toolkit() {
   const live = () => { const o = document.querySelector('.am-live'); return o && o.width ? hash(o.getContext('2d').getImageData(0, 0, o.width, o.height).data) : 'empty'; };
   window.moves = async (what) => { const seen = new Set(); await until(() => { const p = live(); if (p !== 'empty') seen.add(p); return seen.size > 3; }, what); };
   window.hide = (yes) => { Object.defineProperty(document, 'hidden', { configurable: true, value: yes }); document.dispatchEvent(new Event('visibilitychange')); };
-  window.nearJerusalem = async () => { await openMap(); Atlas.look(31.82, 35.25, 30000); await until(() => Atlas.settled(), 'the map is drawn'); };
+  // The map opens in the days Jesus was born, with only the models of those days. A reader leaves that era to see them all.
+  window.nearJerusalem = async () => { await openMap(); const era = document.querySelector('.at-era'); if (era && !era.hidden) era.querySelector('[aria-label="Leave this era"]').click(); Atlas.look(31.82, 35.25, 30000); await until(() => Atlas.settled(), 'the map is drawn'); };
   window.openMap = async () => { atlasFull = true; document.getElementById('tab-maps').click(); await until(() => document.querySelector('.atlas').dataset.models === 'on' && Atlas.settled(), 'the map is ready'); };
   window.leaveMap = async () => { liveWas = [...document.querySelectorAll('.am-live')]; document.getElementById('tab-bible').click(); await sleep(50); };
   window.bibleSearchLoadData = async (id) => { const r = await fetch('/data/' + id), t = await r.text(); asked.push(id + ':' + (r.ok ? 'ok' : r.status)); if (!r.ok) throw new Error('no ' + id); return t; };
