@@ -112,8 +112,10 @@ test('carried-note-does-not-claim-to-have-seen-others', () => {
   c.main = START;                        // … and then an older one, under the open page
   c.receive(b);
   c.edit(200, (p) => p.highlight(W, 's1'), open);
-  t.eq(c.files[C].saw[V], {}, 'a note the reader here did not touch took nothing into account');
-  t.eq(c.see().nt[V].t, 'phone' + JOIN + 'computer', 'so both stay');
+  t.eq([c.files[C].nt[V], c.files[C].saw[V]], [undefined, undefined], 'a note the reader here did not touch is not in its file at all');
+  t.eq(c.see().nt[V].t, 'computer', 'and an old marks.json shows what the files say');
+  c.receive(a);
+  t.eq(c.see().nt[V].t, 'phone' + JOIN + 'computer', 'so both stay, once the phone’s file is there');
 });
 test('hand-edited-note-text-holds', () => {
   const [a] = pair();
@@ -174,7 +176,7 @@ function trial(seed, sameVerses) {
   let clock = 1000, words = 0;
   const written = new Map(), server = { main: null, files: {} };
   const skew = [0, rnd(3) ? 0 : 500, rnd(3) ? 0 : -300];
-  const devices = [A, B, C].map((id, i) => Object.assign(new Device(T, id), { i, page: null, given: new Map(), dirty: false }));
+  const devices = [A, B, C].map((id, i) => Object.assign(new Device(T, id), { i, page: null, dirty: false }));
   const sync = (d, late) => {
     if (d.dirty) { server.main = d.main; d.dirty = false; } else if (server.main !== null) d.main = server.main;
     if (d.files[d.id]) server.files[d.id] = d.files[d.id];
@@ -183,16 +185,15 @@ function trial(seed, sameVerses) {
   const keep = (d, main) => { if (main !== d.main) { d.main = main; d.dirty = true; } };
   const show = (d) => {
     const v = d.view();
-    if (v !== null) { keep(d, v); T.noteCopies(JSON.parse(v), d.given); }
+    if (v !== null) { keep(d, v); }
     d.page = M.reader(() => clock + skew[d.i]).show(v === null ? null : JSON.parse(v));
   };
   const save = (d) => {
-    const main = d.main, r = d.record(d.page.marks, { ...d.page.base(), given: d.given });
+    const main = d.main, r = d.record(d.page.marks, d.page.base());
     d.main = main;
     keep(d, r.main);
     d.page.from = {};
     d.page.show(JSON.parse(r.main));
-    T.noteCopies(JSON.parse(r.main), d.given);
   };
   const edit = (d) => {
     clock += 1 + rnd(20);

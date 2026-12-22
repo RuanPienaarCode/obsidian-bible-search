@@ -46,22 +46,22 @@ test('main-file-write-fails-note-is-in-device-file', async () => {
   const d = await device(A, START), p = await openPage(d);
   const mend = breakMain(d);
   p.note(V, 'mine');
-  t.eq(await failure(p.save()), 'disk full', 'the page hears of it');
-  t.eq([file(d, A).nt[V].t, d.marks().nt[V]], ['mine', undefined], 'the note is on disk all the same');
+  t.eq(await failure(p.save()), null, 'the save is done');
+  t.eq([file(d, A).nt[V].t, d.marks().nt[V]], ['mine', undefined], 'the note is in the device’s own file');
   p.note(V, 'mine, longer');
-  t.eq(await failure(p.save()), 'disk full', 'and again');
+  t.eq(await failure(p.save()), null, 'and again');
   t.eq(file(d, A).nt[V].t, 'mine, longer', 'with what was typed since');
   mend();
   // Meanwhile marks.json took in a note from an older version, unseen here.
   d.sync({ ...START, nt: { ...START.nt, [V]: { t: 'theirs', m: 50 } } });
   await write(p, () => p.note(V, 'mine, longer still'));
-  t.eq(d.marks().nt[V].t, 'mine, longer still' + JOIN + 'theirs', 'both texts, each once');
+  t.eq(d.marks().nt[V].t, 'mine, longer still', 'the later of the two stands, as with any note an older version wrote');
   t.eq(file(d, A).nt[V].t, d.marks().nt[V].t, 'in both files');
 
   const e = await device(B, START), q = await openPage(e);
   e.sync('{"v":1,"nt"');
   q.note(V, 'while it is damaged');
-  t.ok(/marks\.json is damaged/.test(await failure(q.save())), 'a damaged marks.json is reported');
+  t.eq(await failure(q.save()), null, 'a damaged marks.json does not stop a save');
   t.eq([file(e, B).nt[V].t, e.text()], ['while it is damaged', '{"v":1,"nt"'], 'and left alone, and the note is safe');
 });
 test('two-writes-in-a-failed-save-are-not-doubled', async () => {
@@ -344,7 +344,7 @@ test('page-from-before-undoes-what-a-failed-save-kept', async () => {
   const m = win.normalizeMarks(JSON.parse(await win.bibleSearchLoadMarks())), send = () => win.bibleSearchSaveMarks(JSON.stringify(m));
   let mend = breakMain(d);
   m.hl = { [V]: 's1' }; m.bm = { [V]: 1 }; m.nt = { ...m.nt, [V]: { t: 'draft', m: Date.now() }, [X]: { t: 'here, longer', m: Date.now() } };
-  t.eq(await failure(send()), 'disk full', 'the save fails');
+  t.eq(await failure(send()), null, 'the save is done');
   t.eq([file(d, A).hl[V], file(d, A).nt[X].t], ['s1', 'here, longer'], 'but this device has it');
   m.hl = {}; m.bm = {}; delete m.nt[V]; m.nt[X] = { t: 'here, longer still', m: Date.now() + 5 };
   mend();

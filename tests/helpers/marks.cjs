@@ -107,7 +107,7 @@ class Device {
     return p;
   }
   record(mine, base) {
-    const r = this.T.recordMarks(this.main, this.files, this.id, copy(mine), { ...copy(base), given: base.given });
+    const r = this.T.recordMarks(this.main, this.files, this.id, copy(mine), copy(base));
     if (r.changed) this.files = { ...this.files, [this.id]: copy(r.own) };
     this.main = r.main;
     return r;

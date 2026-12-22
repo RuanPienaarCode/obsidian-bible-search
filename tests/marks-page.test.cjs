@@ -62,10 +62,10 @@ test('typing-while-file-changes', async () => {
   p.type('Start of mine');
   ta.setSelectionRange(3, 3);
   d.sync(marks({ nt: { [V1]: { t: 'Start and theirs', m: 9 } } }));
-  await until(() => /theirs/.test(ta.value), 'their addition arrives');
-  eq(ta.value, 'Start of mine and theirs', 'after the words being typed');
+  await until(() => /theirs/.test(ta.value), 'their version arrives');
+  eq(ta.value, 'Start of mine\n\n— Also written on another device —\nStart and theirs', 'after the words being typed, with the line between them');
   eq([ta.selectionStart, p.notes.box() === ta], [3, true], 'the cursor stays, in the same field');
-  await until(() => d.marks().nt[V1].t === 'Start of mine and theirs', 'and the file has both');
+  await until(() => d.marks().nt[V1].t === 'Start of mine\n\n— Also written on another device —\nStart and theirs', 'and the file has both');
 });
 test('typing-with-an-input-method-is-not-disturbed', async () => {
   const d = await device(marks()), p = await pane(d);
@@ -137,14 +137,14 @@ test('re-add-during-save-then-older-file', async () => {
 test('failed-save-does-not-beat-later-change', async () => {
   const d = await device(marks()), p = await pane(d);
   await p.notes(1);
-  const process = d.vault.process;
-  d.vault.process = async () => { throw new Error('disk full'); };
+  const { process, create } = d.vault;
+  d.vault.process = d.vault.create = async () => { throw new Error('disk full'); };
   p.swatch('s1');
   await until(() => /disk full/.test(p.said()), 'the reader is told');
   await sleep(20);
   const later = Date.now();
   await sleep(20);
-  d.vault.process = process;
+  Object.assign(d.vault, { process, create });
   d.sync(marks({ hl: { [V1]: 's2' }, changed: { hl: { [V1]: later } } }));
   await until(() => p.marks().hl[V1] === 's2', 'the later change from the other device stands');
   eq(d.marks().hl[V1], 's2', 'in the file too');
@@ -263,8 +263,8 @@ test('marks-file-cannot-be-written-for-a-while', async () => {
   const process = d.vault.process;
   d.vault.process = async (f, fn) => { if (f.path === 'Bible/search-data/marks.json') throw new Error('disk full'); return process(f, fn); };
   p.type('mine'); p.blur();
-  await until(() => /disk full/.test(p.said()), 'the reader is told');
-  eq([ownFile(d).nt[V1].t, d.marks().nt[V1]], ['mine', undefined], 'the note is in this device’s own file');
+  await until(() => p.said() === 'Saved', 'the note is saved');
+  eq([ownFile(d).nt[V1].t, d.marks().nt[V1]], ['mine', undefined], 'in this device’s own file');
   d.vault.process = process;
   p.type('mine, longer'); p.blur();
   await until(() => d.marks().nt[V1] && p.said() === 'Saved', 'then it can');
