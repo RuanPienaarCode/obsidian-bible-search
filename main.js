@@ -329,9 +329,9 @@ const DOWNLOADABLE = [
 // without having been part of a reviewed release. Both are written by
 // tools/pin-release.js from the tag itself.
 // BEGIN PINNED — written by tools/pin-release.js; never edit by hand
-const VAULT_TAG = "v1.3.0";
+const VAULT_TAG = "v1.4.0";
 const PINNED_SHA256 = {
-	"Bible/bible-search-template.html": "e3026ac5ca3b8a941a9ce3db126276da061b12fb14fc108f36a7a851f5b58288",
+	"Bible/bible-search-template.html": "26877599d44548cf8fccb1f6f7bdeb4ec96e206146907abb629f90aa463d33d9",
 	"data/allotments.json": "8fa44d7c48c9700752cf49e4847778a169d7745d546011093af2917ffdc779b7",
 	"data/basemap-world.json": "6115947df678db8eec0ff99ea3ac302ca77a80aa150c1b84e2b5650a2f09c1f1",
 	"data/basemap.json": "de8d45688d51228f1ef92aebd7083b2bbd4582c612fa951c64711f9465974576",
