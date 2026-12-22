@@ -123,6 +123,11 @@ const DEFAULT_SETTINGS = {
 	// the user has edited themselves. Null = never fetched (or a pre-1.1.17 vault).
 	templateTag: null,
 	templateFingerprint: null,
+	// The same tag for the page itself, for pages that do not say (see pageMark).
+	// loadSettings() fills it in for a vault from before it was kept.
+	pageTag: null,
+	// An extra was downloaded or updated and the page has not been built since.
+	extrasWaiting: false,
 };
 
 const REBUILD_CMD =
@@ -406,6 +411,8 @@ async function fetchPinned(url, opts) {
 	}
 	return res;
 }
+// A pinned file is written as it came, so that its hash on disk is its pin (see packState).
+const bodyText = (res) => new TextDecoder().decode(res.arrayBuffer);
 
 // Where the search template lives in the vault, and where to fetch it from.
 // It is NOT user content — it is this plugin's UI that happens to be a vault
@@ -856,13 +863,21 @@ async function ensureTemplate(app, settings, onProgress, stop) {
 	const have = file instanceof TFile;
 
 	if (have && settings.templateTag === VAULT_TAG) return "current";
+	const text0 = have ? await app.vault.cachedRead(file) : "";
+	if (have && await sha256Hex(new TextEncoder().encode(text0)) === PINNED_SHA256["Bible/bible-search-template.html"]) {
+		// Already this version: written by a run that ended before its record was saved,
+		// or synced from another device. Without this it would pass for an edited one.
+		settings.templateTag = VAULT_TAG;
+		settings.templateFingerprint = fingerprint(text0);
+		return "current";
+	}
 	if (have && !settings.templateFingerprint) {
 		// Pre-fingerprint vault: adopt it as-is, and stop asking every launch.
 		settings.templateTag = VAULT_TAG;
-		settings.templateFingerprint = fingerprint(await app.vault.cachedRead(file));
+		settings.templateFingerprint = fingerprint(text0);
 		return "adopted";
 	}
-	if (have && fingerprint(await app.vault.cachedRead(file)) !== settings.templateFingerprint) {
+	if (have && fingerprint(text0) !== settings.templateFingerprint) {
 		// The user has edited it. Their copy wins; don't nag again for this tag.
 		settings.templateTag = VAULT_TAG;
 		return "kept-local";
@@ -1049,7 +1064,7 @@ async function runSetupPipeline(app, htmlPath, pending, onProgress, layers, sett
 	if (r === "kept-local") problems.push(`Your edited ${TEMPLATE_PATH} was kept — delete it to take the ${VAULT_TAG} version.`);
 	if (r === "kept-unverified") problems.push(`The ${VAULT_TAG} search template didn't match this release's checksum, so your current one was kept.`);
 	onProgress?.("Building the search page…");
-	const built = await buildSearchIndex(app, htmlPath, onProgress, layers, stop);
+	const built = await buildSearchIndex(app, htmlPath, onProgress, layers, stop, settings);
 	return { built, problems };
 }
 
@@ -1437,7 +1452,7 @@ async function downloadOnThisDayPack(app, stop) {
 	checkStop(stop);
 	const packPath = normalizePath(ONTHISDAY_PACK_PATH);
 	await ensureFolder(app, packPath.split("/").slice(0, -1).join("/"));
-	await writeVaultText(app, packPath, JSON.stringify(pack));
+	await writeVaultText(app, packPath, bodyText(res));
 	return days.length;
 }
 
@@ -1483,7 +1498,7 @@ async function downloadChurchHistoryPack(app, stop) {
 	checkStop(stop);
 	const packPath = normalizePath(CHURCHHISTORY_PACK_PATH);
 	await ensureFolder(app, packPath.split("/").slice(0, -1).join("/"));
-	await writeVaultText(app, packPath, JSON.stringify(pack));
+	await writeVaultText(app, packPath, bodyText(res));
 	return pack.nodes.length;
 }
 
@@ -1513,7 +1528,7 @@ async function downloadLexiconPack(app, stop) {
 	checkStop(stop);
 	const packPath = normalizePath(LEXICON_PACK_PATH);
 	await ensureFolder(app, packPath.split("/").slice(0, -1).join("/"));
-	await writeVaultText(app, packPath, JSON.stringify(pack));
+	await writeVaultText(app, packPath, bodyText(res));
 	const hebrew = pack.filter((r) => r[0].charAt(0) === "H").length;
 	await writeVaultText(app, normalizePath(LEXICON_META_PATH), JSON.stringify({
 		n: pack.length, hebrew, greek: pack.length - hebrew,
@@ -1578,7 +1593,7 @@ async function downloadMapsPack(app, stop) {
 		const res = await fetchPinned(url);
 		const status = res.status ?? 200;
 		if (status >= 400) throw new Error(`${label} not available (HTTP ${status}).`);
-		try { return res.json ?? JSON.parse(res.text); }
+		try { return { data: res.json ?? JSON.parse(res.text), text: bodyText(res) }; }
 		catch { throw new Error(`${label} was not valid JSON.`); }
 	};
 	// Fetch and validate ALL of them before writing ANY of them. They gate
@@ -1587,13 +1602,13 @@ async function downloadMapsPack(app, stop) {
 	const got = [];
 	for (const f of MAP_PACK_FILES) {
 		checkStop(stop);
-		const data = await fetchJsonPack(f.url, f.label);
+		const { data, text } = await fetchJsonPack(f.url, f.label);
 		if (!f.check(data)) throw new Error(`${f.label} has an unexpected shape — nothing written.`);
-		got.push({ f, data });
+		got.push({ f, data, text });
 	}
 	checkStop(stop);
 	await ensureFolder(app, normalizePath(DATA_PATH));
-	for (const { f, data } of got) await writeVaultText(app, normalizePath(f.path), JSON.stringify(data));
+	for (const { f, text } of got) await writeVaultText(app, normalizePath(f.path), text);
 	return got[0].data.p.length;
 }
 
@@ -1618,6 +1633,9 @@ async function downloadPlatesPack(app, stop) {
 	await ensureFolder(app, normalizePath(DATA_PATH));
 	for (const p of index.plates) {
 		checkStop(stop);
+		// About half a megabyte each, so an update fetches only the plates that changed.
+		const have = vaultFileAt(app, normalizePath(platePartPath(p.i)));
+		if (have && await app.vault.readBinary(have).then((b) => sha256Hex(new Uint8Array(b)), () => "") === PINNED_SHA256[`data/plate-${p.i}.json`]) continue;
 		const r = await fetchPinned(platePartUrl(p.i));
 		const st = r.status ?? 200;
 		if (st >= 400) throw new Error(`Plate ${p.i} not available (HTTP ${st}) — nothing added.`);
@@ -1626,10 +1644,10 @@ async function downloadPlatesPack(app, stop) {
 		catch { throw new Error(`Plate ${p.i} was not valid JSON — nothing added.`); }
 		if (!plateBodyShapeOk(body)) throw new Error(`Plate ${p.i} has an unexpected shape — nothing added.`);
 		checkStop(stop);
-		await writeVaultText(app, normalizePath(platePartPath(p.i)), JSON.stringify(body));
+		await writeVaultText(app, normalizePath(platePartPath(p.i)), bodyText(r));
 	}
 	checkStop(stop);
-	await writeVaultText(app, normalizePath(PLATES_INDEX_PATH), JSON.stringify(index));
+	await writeVaultText(app, normalizePath(PLATES_INDEX_PATH), bodyText(res));
 	return index.plates.length;
 }
 
@@ -1639,8 +1657,13 @@ async function downloadPlatesPack(app, stop) {
  * with no "..", no absolute or drive-letter form, and no backslash — normalizePath
  * alone would not stop a "Prayers/../.obsidian/plugins/x/main.js" from escaping the
  * folder. A note that already exists is left alone, so a re-download never clobbers
- * a prayer the user has edited. Returns the number of notes actually written. */
-async function downloadPrayersPack(app, stop) {
+ * a prayer the user has edited. Returns the number of notes actually written.
+ *
+ * With `update`, a note that is still as it was downloaded is brought up to date; one
+ * the reader has changed is kept and counted in `update.kept`, and one they have
+ * deleted stays deleted. `settings.prayerNotes` (path → fingerprint as downloaded) is
+ * what tells them apart, PRAYERS_BEFORE_RECORDS when there is none. */
+async function downloadPrayersPack(app, stop, settings, update) {
 	const res = await fetchPinned(PRAYERS_PACK_URL);
 	const status = res.status ?? 200;
 	if (status >= 400) throw new Error(`Prayers pack not available (HTTP ${status}).`);
@@ -1662,25 +1685,192 @@ async function downloadPrayersPack(app, stop) {
 	if (!notes.every((n) => n && safe(n.path) && typeof n.body === "string")) {
 		throw new Error("Prayers pack contains an unexpected note path — nothing written.");
 	}
+	const known = (settings && settings.prayerNotes) || {};
+	const asDownloaded = (p, body) => known[p] === fingerprint(body) ||
+		prayerListed("last", p + "\n" + body) || prayerListed("earlier", p + "\n" + body);
+	const note = (p, body) => { known[p] = fingerprint(body); };
 	let written = 0;
 	for (const n of notes) {
 		checkStop(stop);
 		const p = normalizePath(n.path);
 		// Re-check after normalizePath: it is the value actually written to.
 		if (!p.startsWith(PRAYERS_FOLDER + "/") || p.split("/").includes("..")) continue;
-		if (app.vault.getAbstractFileByPath(p)) continue;   // never clobber an edited prayer
+		const have = app.vault.getAbstractFileByPath(p);
+		if (have && !(update && have instanceof TFile)) continue;   // never clobber an edited prayer
+		if (have) {
+			let before;
+			const after = await app.vault.process(have, (body) => { before = body; return asDownloaded(p, body) ? n.body : body; });
+			if (after !== n.body) { update.kept++; continue; }
+			note(p, n.body);
+			if (before !== n.body) written++;
+			continue;
+		}
+		if (update && (hasOwn(known, p) || prayerListed("paths", p))) continue;
 		await ensureFolder(app, p.split("/").slice(0, -1).join("/"));
 		await app.vault.create(p, n.body);
+		note(p, n.body);
 		written++;
+	}
+	if (settings) {
+		settings.prayerNotes = known;
+		packRecord(settings)[PRAYERS_REL] = PINNED_SHA256[PRAYERS_REL];
 	}
 	return written;
 }
 
-async function buildSearchIndex(app, htmlPath, onProgress, layers, stop) {
+
+/* ── keeping downloaded extras current ───────────────────────────────────────
+ * Each extra is written exactly as it was downloaded, and `settings.packs` records
+ * which version that was: vault path → the pin it had. So a file on disk is one of
+ *   the pinned file        its hash is the pin: nothing to do
+ *   an earlier version     its hash is the recorded one: safe to replace
+ *   anything else          the reader changed it, or another tool made it: replaced
+ *                          only after saying so
+ * Extras downloaded before there was a record are known by this list: every version
+ * published up to v1.2.47, the start of each SHA-256. It is complete. Later versions
+ * are recorded when they are downloaded, so nothing is ever added here. */
+const PUBLISHED_BEFORE_RECORDS = {
+	"data/allotments.json": "8fa44d7c48c97007",
+	"data/basemap-world.json": "1bed2719f36baafd 6115947df678db8e",
+	"data/basemap.json": "3ae75df6b98f8e31 0fff3fa9d15a370d de8d45688d51228f",
+	"data/church-history.json": "09155b6d3a33cdd9 508d1119af5bdadb 0ef1072d23785206 57caf3005c59385b 2bb6dfddd400c319",
+	"data/history-map.json": "4bd930e2da33968e",
+	"data/journeys.json": "fcf04d4546e42f55",
+	"data/lexicon.json": "f2e91403cb2185a6",
+	"data/on-this-day.json": "eaa57a2124d03ae5 0dca9e0deee64b84 6348f19b311d3175",
+	"data/places-map.json": "7e827f2bf92069e4",
+	"data/plate-0.json": "1c0c9bb6de96f6c2",
+	"data/plate-1.json": "aa03370c34b8f85a",
+	"data/plate-2.json": "7aa3038f2076437b",
+	"data/plate-3.json": "0feea12e6b627a29",
+	"data/plate-4.json": "ed3dfed954736ddf",
+	"data/plate-5.json": "0ef719b3a4c4fd5a",
+	"data/plate-6.json": "e83ee77a202c0c18",
+	"data/plate-7.json": "894edee5d68de987",
+	"data/plate-8.json": "6a386567df007582",
+	"data/plate-9.json": "97da3a45459a2d2a",
+	"data/plates.json": "e908223f1bf7126d",
+};
+/* The same for the prayers, which arrive as notes rather than one file: fingerprints of
+ * every published path, and of path + body in the last version and the one before. */
+const PRAYERS_BEFORE_RECORDS = {
+	pin: "977c960282368a3fd41ba2592833ec0090da0fd152822831368ec36ab967e644",
+	paths:
+		"e70ad8e3162b785bd5ec05e8d46243ffe015dc949a7dcf19c376be20e6f85d640b5352f8b9b78354bd56e56338639570" +
+		"9a2cd061cdffb5025346fbb3040041286449f05554c3e1080274573b4688d04b2f40e3e415539dcecaba7b1805fa074d" +
+		"bc8094e414240469a0a88dfce92d29585909f5d61a85221ea66dd4884c6b95ce245f7b05fd84029890ae9bcf605f3203" +
+		"3ffd61a69fea0afb28623eb6abbd949a5867329c73dd181fb56f216a850ff359fac3386bef0437cd0258bbe8c9eb121d" +
+		"5dd868ee8ad9cb7b1bbc1e7b330d0947dca0af019221f9a8d8de02206880ffe745601483deac3fe96b862b476517fdad" +
+		"68ae3270c0a1d39595dfc7a029417656a2481f13be1b97255bebf2fbfa94a2f0513b34e034053528b98c6698c7055684" +
+		"955ddbf7b915f548d46405f684b95c4a51392e4e6aac2cbf01a4b96d729c01b1",
+	last:
+		"31d232cece6adde0f50202efb8b23581a4ce0d49d94a573ec2db1165b399391d3552fbd951d7bf33c002bde52911084d" +
+		"72855c4ed396d7a2bc051fd2156c5bb0144091b9f1cfe3059d9f52e3391cff8430587175c4f9cb0e1e0471473f124875" +
+		"e41c0594293cc815c8057785e5def3bec04a808520354c6d3472a5c6b064370afa9c25b62419fac39dcb1908fc1311e5" +
+		"7c3dba61b86bbc278e9e93eb48a29957a2845cb5058cefb5b74c2ba24b3fbcf4950da3c21015034db1075bd1ce98491b" +
+		"e4bec6472fe0e8d4148adcf096d3da56e6e6038d57e13c7bd1b82eaf8092ee103c39cccc88aba04a06297414f0ed6301" +
+		"0ff5cebb5678bf285952078bac48250245d98ffedc8b72f5afdfc9446ed0991779481d2da7282bc0ea60eeaec2feb5b6" +
+		"7c962a4c8c2a18d5221f5391e1c1224023dde17a3c6a72fd1708a16dd36bf90f",
+	earlier:
+		"b344240b4aa80eb8202cec70855f72b7cc6eedd92b7d60315a32a8420187367f05f53227eeeb830d66183e23849e3915" +
+		"0ff3cd2777d30883eab20da09d9d95c3c55606a7907a218e4f21a3516794f5e795a111f85995fb3ea1f815bdf859b957",
+};
+const prayerSets = {};
+const prayerListed = (list, text) => {
+	const set = prayerSets[list] || (prayerSets[list] = new Set(PRAYERS_BEFORE_RECORDS[list].match(/.{8}/g)));
+	return set.has(fingerprint(text).padStart(8, "0"));
+};
+
+const PRAYERS_REL = "data/prayers.json";
+const relOf = (url) => url.slice(RAW.length + 1);
+/* `needs` are the files without which the extra counts as not installed; `files` all
+ * that it writes and that have a pin. `dl` returns a count for `done`. */
+const EXTRA_PACKS = [
+	{ key: "onthisday", name: "On This Day", needs: [ONTHISDAY_PACK_PATH],
+		files: () => [{ path: ONTHISDAY_PACK_PATH, rel: relOf(ONTHISDAY_PACK_URL) }],
+		dl: downloadOnThisDayPack, done: (n) => `On This Day pack added — ${n} calendar days.` },
+	{ key: "churchhistory", name: "Church History", needs: [CHURCHHISTORY_PACK_PATH],
+		files: () => [{ path: CHURCHHISTORY_PACK_PATH, rel: relOf(CHURCHHISTORY_PACK_URL) }],
+		dl: downloadChurchHistoryPack, done: (n) => `Church History pack added — ${n} branches.` },
+	{ key: "words", name: "Dictionary", needs: [LEXICON_PACK_PATH, LEXICON_META_PATH],
+		files: () => [{ path: LEXICON_PACK_PATH, rel: relOf(LEXICON_PACK_URL) }],
+		dl: downloadLexiconPack, done: (n) => `Dictionary added — ${n.toLocaleString()} Hebrew and Greek words.` },
+	{ key: "places", name: "Maps", needs: [MAPS_PACK_PATH, BASEMAP_PACK_PATH],
+		files: () => MAP_PACK_FILES.map((f) => ({ path: f.path, rel: relOf(f.url) })),
+		dl: downloadMapsPack, done: (n) => `Maps added — ${n.toLocaleString()} places, and the basemap they are drawn on.` },
+	{ key: "plates", name: "Atlas plates", needs: [PLATES_INDEX_PATH],
+		tip: "Ten period maps from Shepherd's Historical Atlas (1911, public domain) — about 5 MB",
+		files: () => [{ path: PLATES_INDEX_PATH, rel: relOf(PLATES_INDEX_URL) }].concat(Object.keys(PINNED_SHA256)
+			.map((rel) => /^data\/plate-(\d+)\.json$/.exec(rel)).filter(Boolean)
+			.map((m) => ({ path: platePartPath(m[1]), rel: m[0] }))),
+		dl: downloadPlatesPack, done: (n) => `Plates added — ${n} period maps from Shepherd's atlas.` },
+	{ key: "prayers", name: "Prayers", needs: [], files: () => [],
+		dl: downloadPrayersPack, done: (n) => `Prayers added — ${n} notes in Prayers/.` },
+];
+const packRecord = (settings) => settings.packs || (settings.packs = {});
+
+// "absent" | "current" | "old" (untouched, a newer version is pinned) | "edited".
+// Reads a file only when the record does not already say it is the pinned version.
+async function packState(app, settings, pack) {
+	if (pack.key === "prayers") return prayersState(app, settings);
+	if (!pack.needs.every((p) => vaultFileAt(app, normalizePath(p)))) return "absent";
+	const record = packRecord(settings);
+	let old = false, edited = false;
+	for (const { path, rel } of pack.files()) {
+		const pin = PINNED_SHA256[rel], at = normalizePath(path);
+		const file = vaultFileAt(app, at);
+		if (!file) { old = true; continue; }        // a file the extra has gained since
+		if (record[at] === pin) continue;
+		let hash;
+		try { hash = await sha256Hex(new Uint8Array(await app.vault.readBinary(file))); }
+		catch (e) { return "current"; }              // still syncing: ask again next time
+		if (hash === pin) record[at] = pin;
+		else if (hash === record[at] || (PUBLISHED_BEFORE_RECORDS[rel] || "").split(" ").includes(hash.slice(0, 16))) old = true;
+		else edited = true;
+	}
+	return edited ? "edited" : old ? "old" : "current";
+}
+/* Notes are never "edited" as a whole: an update goes note by note (see
+ * downloadPrayersPack). Without a record, the notes count as downloaded only if at
+ * least one is still a published one — a reader may keep a Prayers folder of their own. */
+async function prayersState(app, settings) {
+	const record = packRecord(settings), pin = PINNED_SHA256[PRAYERS_REL];
+	const notes = app.vault.getMarkdownFiles().filter((f) => f.path.startsWith(PRAYERS_FOLDER + "/"));
+	if (!notes.length) return "absent";
+	if (record[PRAYERS_REL]) return record[PRAYERS_REL] === pin ? "current" : "old";
+	let last = false;
+	for (const f of notes) {
+		if (!prayerListed("paths", f.path)) continue;
+		let text;
+		try { text = f.path + "\n" + await app.vault.cachedRead(f); } catch (e) { return "current"; }
+		if (prayerListed("earlier", text)) return "old";
+		if (prayerListed("last", text)) last = true;
+	}
+	if (!last) return "absent";
+	return pin === PRAYERS_BEFORE_RECORDS.pin ? "current" : "old";
+}
+
+/* The page says which template it was built from in its last line. Pages built before
+ * that did not; settings.pageTag remembers for them. */
+const pageMark = (tag) => `\n<!-- bible-search-template ${tag} -->\n`;
+const markOf = (buf) => {
+	const end = new TextDecoder().decode(new Uint8Array(buf).slice(-80));
+	const m = /<!-- bible-search-template (v[\d.]+) -->\s*$/.exec(end);
+	return m ? m[1] : null;
+};
+// Older only: a page synced from a device with a newer plugin is not to be put back.
+function isOlderTag(tag, than) {
+	const n = (t) => (/^v(\d+)\.(\d+)\.(\d+)$/.exec(t || "") || [0, 0, 0, 0]).slice(1).map(Number);
+	const a = n(tag), b = n(than), i = a.findIndex((x, k) => x !== b[k]);
+	return i !== -1 && a[i] < b[i];
+}
+
+// `settings`, when given, is told which template the page now comes from.
+async function buildSearchIndex(app, htmlPath, onProgress, layers, stop, settings) {
 	const vault = app.vault;
 	const badPath = await pagePathProblem(app, htmlPath);
 	if (badPath) throw new Error(badPath);
-	const { translations } = surveyTranslations(app);
+	const { translations, anchor } = surveyTranslations(app);
 	if (!translations.length) {
 		throw new Error("No Bible text found under Bible/ — download or import a translation first.");
 	}
@@ -1917,6 +2107,8 @@ async function buildSearchIndex(app, htmlPath, onProgress, layers, stop) {
 	}
 	STUDY.il.sort((a, b) => a - b);
 	STUDY.cm.sort((a, b) => a - b);
+	// Which translation's chapter notes are named plainly ("Ruth 1"), for the page's links.
+	STUDY.plain = anchor;
 
 	let html = await vault.cachedRead(templateFile);
 	html = html.replace("__DATA_SCRIPTS__", () => dataScripts)
@@ -1937,6 +2129,9 @@ async function buildSearchIndex(app, htmlPath, onProgress, layers, stop) {
 		.replace("__SELF_CONTAINED__", () => "Works offline inside Obsidian — verse text loads from the vault, so this file needs the Bible Search plugin.")
 		.replace("__GENERATED__", () => new Date().toISOString().slice(0, 10));
 
+	const tag = settings && settings.templateTag;
+	if (tag) html += pageMark(tag);
+
 	const outPath = normalizePath(htmlPath);
 	const existing = vault.getAbstractFileByPath(outPath);
 	checkStop(stop);
@@ -1945,6 +2140,7 @@ async function buildSearchIndex(app, htmlPath, onProgress, layers, stop) {
 		await ensureFolder(app, outPath.split("/").slice(0, -1).join("/"));
 		await vault.create(outPath, html);
 	}
+	if (settings) { settings.pageTag = tag || null; settings.extrasWaiting = false; }
 	const verses = translations.reduce((n, t) => n + data[t].length, 0);
 	return {
 		translations, verses, bytes: html.length,
@@ -1953,6 +2149,12 @@ async function buildSearchIndex(app, htmlPath, onProgress, layers, stop) {
 		churchhistory: CH_NODES,
 	};
 }
+
+const andList = (a) => (a.length < 2 ? a.join("") : a.slice(0, -1).join(", ") + " and " + a[a.length - 1]);
+const keptTemplate = (t) => (t === "adopted"
+	? `The search template in this vault (${TEMPLATE_PATH}) was kept, because there is no record of where it came from.`
+	: `Your edited search template (${TEMPLATE_PATH}) was kept.`) +
+	` To take the ${VAULT_TAG} version, delete it and run “Rebuild search index”.`;
 
 class OnboardingWizard extends Modal {
 	constructor(app, plugin) {
@@ -1976,7 +2178,7 @@ class OnboardingWizard extends Modal {
 
 	steps() {
 		return this.mode === "connect"
-			? ["welcome", "locate", "existing", "extras", "prefs", "finish"]
+			? ["welcome", "locate", "existing", "bibles", "extras", "prefs", "finish"]
 			: ["welcome", "locate", "status", "bibles", "extras", "prefs", "finish"];
 	}
 
@@ -2030,7 +2232,10 @@ class OnboardingWizard extends Modal {
 			if (this.stepIdx !== at) return;   // Back was pressed meanwhile
 			if (bad) { new Notice(bad, 10000); return; }
 			this.data.htmlPath = path;
-			this.mode = this.detectExisting(path) ? "connect" : "create";
+			const mode = this.detectExisting(path) ? "connect" : "create";
+			// With a page already there, a Bible is added only when the reader picks it.
+			if (mode !== this.mode) this.data.downloads = Object.fromEntries(DOWNLOADABLE.map((d) => [d.trans, mode === "create" && d.picked]));
+			this.mode = mode;
 		}
 		if (step === "finish") { await this.apply(); return; }
 		this.stepIdx++;
@@ -2117,7 +2322,7 @@ class OnboardingWizard extends Modal {
 		c.createEl("p", {
 			text:
 				`Found "${this.data.htmlPath}"${size} — connecting to it. ` +
-				"It is only rebuilt if you change which layers it includes.",
+				"It is rebuilt when you add a Bible, download or update an extra, or change which layers it includes.",
 		});
 	}
 
@@ -2150,16 +2355,17 @@ class OnboardingWizard extends Modal {
 		const s = this.surveyVault();
 		c.createEl("p", {
 			text:
-				"Download Bible text now? These translations are public domain — free to store " +
+				(this.mode === "connect" ? "Add another Bible?" : "Download Bible text now?") + " These translations are public domain — free to store " +
 				"whole in your vault. The wizard downloads them and builds the search page, no " +
 				"other tools needed. Existing files are never overwritten.",
 		});
 		for (const d of DOWNLOADABLE) {
 			const complete = isTranslationComplete(this.app, d.trans);
 			const partial = !complete && s.translations.includes(d.trans);
-			if (partial) this.data.downloads[d.trans] = true;
+			const resume = partial && this.mode === "create";
+			if (resume) this.data.downloads[d.trans] = true;
 			new Setting(c)
-				.setName(d.label + (complete ? " — already in this vault" : partial ? " — partially downloaded, will resume" : ""))
+				.setName(d.label + (complete ? " — already in this vault" : resume ? " — partially downloaded, will resume" : partial ? " — partly in this vault" : ""))
 				.setDesc(d.desc)
 				.addToggle((t) => t
 					.setValue(complete ? false : this.data.downloads[d.trans])
@@ -2274,51 +2480,58 @@ class OnboardingWizard extends Modal {
 				.setName(L.label)
 				.setDesc(desc)
 				.addToggle((t) => t.setValue(this.data.layers[L.key]).onChange((v) => { this.data.layers[L.key] = v; }));
-			// The shareable layers — offer the pack download when absent.
-			const PACKS = {
-				onthisday:     { dl: downloadOnThisDayPack,     done: (n) => `On This Day pack added — ${n} calendar days.` },
-				churchhistory: { dl: downloadChurchHistoryPack, done: (n) => `Church History pack added — ${n} branches.` },
-				prayers:       { dl: downloadPrayersPack,       done: (n) => `Prayers added — ${n} notes in Prayers/.` },
-				words:         { dl: downloadLexiconPack,       done: (n) => `Dictionary added — ${n.toLocaleString()} Hebrew and Greek words.` },
-				places:        { dl: downloadMapsPack,          done: (n) => `Maps added — ${n.toLocaleString()} places, and the basemap they are drawn on.` },
-			};
+			const packOf = (key) => EXTRA_PACKS.find((p) => p.key === key);
 			/* Two packs live under the Maps toggle, and the second is offered whether
 			   or not the first has been taken: the plates need no basemap (they are
 			   photographs, not projections), so a vault can perfectly well have the
 			   atlas and nothing else. Hiding this until the vector maps arrived would
 			   gate 1911 scans behind a download they do not use. */
-			if (L.key === "places" && !this._platesPresent) {
-				setting.addButton((b) => b
-					.setButtonText("Download plates")
-					.setTooltip("Ten period maps from Shepherd's Historical Atlas (1911, public domain) — about 5 MB")
-					.onClick(async () => {
-						b.setButtonText("Downloading…").setDisabled(true);
-						try {
-							const n = await downloadPlatesPack(this.app, this.plugin.setupStop());
-							this.data.layers.places = true;
-							new Notice(`Plates added — ${n} period maps from Shepherd's atlas.`);
-							this.renderStep();
-						} catch (e) {
-							this.packFailed(e, b, "Download plates");
-						}
-					}));
+			if (L.key === "places") {
+				if (this._platesPresent) this.offerPackUpdate(setting, packOf("plates"));
+				else this.packButton(setting, packOf("plates"), "Download plates");
 			}
-			if (PACKS[L.key] && !present) {
-				setting.addButton((b) => b
-					.setButtonText("Download pack")
-					.onClick(async () => {
-						b.setButtonText("Downloading…").setDisabled(true);
-						try {
-							const n = await PACKS[L.key].dl(this.app, this.plugin.setupStop());
-							this.data.layers[L.key] = true;
-							new Notice(PACKS[L.key].done(n));
-							this.renderStep(); // re-detect: now shows as present + on
-						} catch (e) {
-							this.packFailed(e, b, "Download pack");
-						}
-					}));
-			}
+			// The shareable layers — offer the pack download when absent, its update when not.
+			const pack = packOf(L.key);
+			if (pack && present) this.offerPackUpdate(setting, pack);
+			else if (pack) this.packButton(setting, pack, "Download pack");
 		}
+	}
+
+	// `update` is given for an update, `warning` when it would replace a changed file.
+	packButton(setting, pack, label, update, warning) {
+		setting.addButton((b) => {
+			if (pack.tip) b.setTooltip(pack.tip);
+			b.setButtonText(label).onClick(async () => {
+				if (warning) {
+					setting.setDesc(warning);
+					b.setButtonText("Replace my version");
+					warning = null;
+					return;
+				}
+				b.setButtonText("Downloading…").setDisabled(true);
+				try {
+					const n = await this.plugin.installPack(pack, update);
+					this.data.layers[pack.key === "plates" ? "places" : pack.key] = true;
+					new Notice(update
+						? `${pack.name} updated.` + (update.kept ? ` ${update.kept} notes were kept, because you changed them.` : "")
+						: pack.done(n));
+					this.renderStep(); // re-detect: now shows as present + on
+				} catch (e) {
+					this.packFailed(e, b, label);
+				}
+			});
+		});
+	}
+
+	// Looking at the files takes a moment, so the button joins the row when it is known.
+	offerPackUpdate(setting, pack) {
+		this.plugin.packStates().then((states) => {
+			const state = states[pack.key], update = { kept: 0 };
+			const label = pack.key === "plates" ? "Update plates" : "Update pack";
+			if (state === "old") this.packButton(setting, pack, label, update);
+			if (state === "edited") this.packButton(setting, pack, label, update,
+				`The ${pack.name} files in this vault were changed, or were not made by this plugin. Updating replaces them, and what was changed is lost.`);
+		}, (e) => console.warn("Bible Search: couldn't look at the extras —", e));
 	}
 
 	// A stopped download (see checkStop) is not a failure to tell the reader about.
@@ -2335,7 +2548,7 @@ class OnboardingWizard extends Modal {
 	}
 
 	render_finish(c) {
-		const pending = this.mode === "create" ? this.pendingDownloads() : [];
+		const pending = this.pendingDownloads();
 		c.createEl("p", {
 			text: this.mode === "connect"
 				? "Connecting to the existing search file and saving these settings:"
@@ -2349,12 +2562,16 @@ class OnboardingWizard extends Modal {
 		for (const d of pending) {
 			ul.createEl("li", { text: `Download ${d.label}${d.anchor ? " — anchor translation" : ""}` });
 		}
-		if (pending.length) {
+		if (pending.length || (this.mode === "connect" && this.pageNeedsBuild())) {
 			ul.createEl("li", { text: `Build the search page at "${this.data.htmlPath}" and open it` });
 		}
 		if (this.mode === "create" && this.data.writeSetupNote) {
 			ul.createEl("li", { text: `Checklist note: ${SETUP_NOTE_PATH} (skipped if it already exists)` });
 		}
+	}
+
+	pageNeedsBuild() {
+		return this.plugin.settings.extrasWaiting || JSON.stringify(this.data.layers) !== this._initialLayers;
 	}
 
 	/* ── apply ─────────────────────────────────────────────── */
@@ -2441,29 +2658,29 @@ class OnboardingWizard extends Modal {
 			p.settings.layers = { ...this.data.layers };
 			p.settings.onboarded = true;
 			await p.saveSettings();
-			if (this.mode === "connect") {
+			const pending = this.pendingDownloads();
+			if (this.mode === "connect" && !pending.length) {
 				this.finished = true;
-				const layersChanged = JSON.stringify(this.data.layers) !== this._initialLayers;
+				const changed = this.pageNeedsBuild();
 				const hasText = surveyTranslations(this.app).translations.length > 0;
 				this.close();
 				p.refreshViews();
-				// A layer change only reaches the page through a rebuild. Do it now when
-				// the vault has the Bible text to build from; otherwise say so plainly.
-				if (layersChanged && hasText) {
-					new Notice("Bible Search connected — rebuilding to apply your layer choices.");
+				// Extras and layer choices only reach the page through a rebuild. Do it now
+				// when the vault has the Bible text to build from; otherwise say so plainly.
+				if (changed && hasText) {
+					new Notice("Bible Search connected — rebuilding the page to apply your choices.");
 					await p.rebuildIndex();
 				} else {
-					new Notice(layersChanged
-						? "Bible Search connected — run “Rebuild search index” to apply your layer choices."
-						: "Bible Search connected.", layersChanged ? 8000 : 4000);
+					new Notice(changed
+						? "Bible Search connected — run “Rebuild search index” to apply your choices."
+						: "Bible Search connected.", changed ? 8000 : 4000);
 				}
 				await p.activateView();
 				return;
 			}
 
 			const survey = this.surveyVault();
-			const pending = this.pendingDownloads();
-			if (this.data.writeSetupNote) {
+			if (this.mode === "create" && this.data.writeSetupNote) {
 				await this.writeIfAbsent(SETUP_NOTE_PATH, this.setupNoteContent());
 			}
 			// Only bail to the manual checklist when there is nothing to download
@@ -2695,6 +2912,29 @@ class BibleSearchView extends ItemView {
 		this.fitFrame();
 		this.fitObserver = new ResizeObserver(() => this.fitFrame());
 		this.fitObserver.observe(this.containerEl);
+		this.offerUpdate(gen).catch((e) => console.warn("Bible Search: couldn't look for updates —", e));
+	}
+
+	// A bar above the page when the page or an extra is behind the plugin. Nothing is
+	// downloaded or built until its one button is pressed.
+	async offerUpdate(gen) {
+		const lines = await this.plugin.pendingUpdate(this.plugin.cachedHtmlTag());
+		if (!lines || gen !== this.renderGen) return;
+		const bar = this.contentEl.createDiv({ cls: "bible-search-update" });
+		this.contentEl.prepend(bar);
+		const text = bar.createEl("p", { text: lines.join(" "), attr: { role: "status" } });
+		const button = bar.createEl("button", { text: "Update", cls: "mod-cta" });
+		button.addEventListener("click", async () => {
+			button.disabled = true;
+			const { done, message } = await this.plugin.updateAll((m) => text.setText(m));
+			if (done) {   // the page is about to be shown again, without this bar
+				text.setText("Updated.");
+				new Notice(message, message.length > 60 ? 15000 : 4000);
+				return;
+			}
+			text.setText(message);
+			button.disabled = false;
+		});
 	}
 
 	// The page has run its own script: wire the host in, then let anyone waiting on
@@ -3471,8 +3711,13 @@ class BibleSearchPlugin extends Plugin {
 		if (hit) return hit;
 		this.releaseHtmlBlob();
 		const url = URL.createObjectURL(new Blob([buf], { type: "text/html" }));
-		this._htmlBlob = { path, mtime: stat.mtime, size: stat.size, url };
+		this._htmlBlob = { path, mtime: stat.mtime, size: stat.size, url, tag: markOf(buf) };
 		return url;
+	}
+
+	// The template version the page on show says it was built from, if it says.
+	cachedHtmlTag() {
+		return this._htmlBlob ? this._htmlBlob.tag : null;
 	}
 
 	// Revoke and forget the cached Blob URL (on unload, or when the file changes).
@@ -3556,9 +3801,11 @@ class BibleSearchPlugin extends Plugin {
 			// are ensureTemplate's job — this is the path that actually delivers a
 			// template-side fix to someone who installed months ago.
 			const t = await ensureTemplate(this.app, this.settings, (m) => notice.setMessage(m));
-			if (t === "updated" || t === "adopted" || t === "written") await this.saveSettings();
+			await this.saveSettings();
+			if (t === "kept-local") new Notice(keptTemplate(t), 10000);
 			if (t === "kept-unverified") new Notice(`The ${VAULT_TAG} search template didn't match this release's checksum, so your current one was kept.`, 10000);
-			const r = await buildSearchIndex(this.app, this.settings.htmlPath, (m) => notice.setMessage(m), this.settings.layers);
+			const r = await buildSearchIndex(this.app, this.settings.htmlPath, (m) => notice.setMessage(m), this.settings.layers, null, this.settings);
+			await this.saveSettings();
 			notice.hide();
 			// The page's own text is often unchanged — verses and article bodies live
 			// beside it — so its modify event cannot be relied on to refresh open views.
@@ -3576,6 +3823,88 @@ class BibleSearchPlugin extends Plugin {
 		} catch (e) {
 			notice.hide();
 			new Notice("Rebuild failed: " + (e && e.message ? e.message : e), 8000);
+		} finally {
+			this._rebuilding = false;
+		}
+	}
+
+	// Downloads one extra, or its update, and remembers which version it was.
+	async installPack(pack, update) {
+		const n = await pack.dl(this.app, this.setupStop(), this.settings, update);
+		for (const { path, rel } of pack.files()) packRecord(this.settings)[normalizePath(path)] = PINNED_SHA256[rel];
+		this.settings.extrasWaiting = true;
+		this._packStates = null;
+		await this.saveSettings();
+		return n;
+	}
+
+	// { key: state } for every extra. Looked at once a session, and after each change:
+	// an extra with no record has to be read in full.
+	packStates() {
+		if (!this._packStates) {
+			this._packStates = (async () => {
+				const out = {}, before = JSON.stringify(this.settings.packs || {});
+				for (const pack of EXTRA_PACKS) out[pack.key] = await packState(this.app, this.settings, pack);
+				if (JSON.stringify(this.settings.packs || {}) !== before) await this.saveSettings();
+				return out;
+			})();
+			this._packStates.catch(() => { this._packStates = null; });
+		}
+		return this._packStates;
+	}
+
+	/* What an update would bring, as sentences for the reader, or null when there is
+	 * nothing to do. Looks at the vault only: nothing is downloaded to find out. */
+	async pendingUpdate(pageTag) {
+		if (this.settings.setupDownloads || this._setupRunning || !this.hasData()) return null;
+		const states = await this.packStates();
+		const named = (state) => andList(EXTRA_PACKS.filter((p) => states[p.key] === state).map((p) => p.name));
+		const lines = [];
+		if (isOlderTag(pageTag || this.settings.pageTag, VAULT_TAG)) lines.push("This search page is from an older version of Bible Search.");
+		if (named("old")) lines.push(`There is a newer version of these extras: ${named("old")}.`);
+		if (this.settings.extrasWaiting) lines.push("Extras you downloaded are not on this page yet.");
+		if (!lines.length) return null;
+		if (named("edited")) lines.push(`Kept as they are, because their files were changed: ${named("edited")}.`);
+		return lines;
+	}
+
+	/* The one update for the page and the extras together. The page is replaced last, so
+	 * whatever goes wrong before that leaves the old one working. Resolves with
+	 * { done, message }: done when the page was built again; the message is for the reader. */
+	async updateAll(say) {
+		if (this._rebuilding || this._setupRunning) return { done: false, message: "Bible Search is already busy with a rebuild. Try again in a moment." };
+		this._rebuilding = true;
+		const stop = this.setupStop(), notes = [];
+		let failed = false;
+		try {
+			const t = await ensureTemplate(this.app, this.settings, say, stop);
+			await this.saveSettings();
+			if (t === "kept-offline") return { done: false, message: "The update couldn’t be downloaded. Check your connection and try again. Until then this page works as before." };
+			if (t === "kept-unverified") return { done: false, message: `The ${VAULT_TAG} search template didn’t match this release’s checksum, so nothing was changed.` };
+			if (t === "kept-local" || t === "adopted") notes.push(keptTemplate(t));
+			this._packStates = null;   // a file may have been changed since the notice was shown
+			const states = await this.packStates();
+			for (const pack of EXTRA_PACKS) {
+				if (states[pack.key] === "edited") notes.push(`${pack.name} was kept, because its file was changed. The setup wizard can replace it.`);
+				if (states[pack.key] !== "old") continue;
+				say(`Updating ${pack.name}…`);
+				const update = { kept: 0 };
+				try { await this.installPack(pack, update); }
+				catch (e) {
+					if (e && e.stopped) throw e;
+					failed = true;
+					notes.push(`${pack.name} could not be updated: ${e && e.message ? e.message : e}`);
+				}
+				if (update.kept) notes.push(`${update.kept} of the prayers were kept, because you changed them.`);
+			}
+			checkStop(stop);
+			await buildSearchIndex(this.app, this.settings.htmlPath, say, this.settings.layers, stop, this.settings);
+			await this.saveSettings();
+			this.refreshViews();
+			return { done: true, message: [failed ? "The page was updated, but not every extra." : "Bible Search is up to date."].concat(notes).join(" ") };
+		} catch (e) {
+			if (e && e.stopped) return { done: false, message: "The update was stopped. This page works as before." };
+			return { done: false, message: `The update failed: ${e && e.message ? e.message : e} This page works as before.` };
 		} finally {
 			this._rebuilding = false;
 		}
@@ -3677,7 +4006,9 @@ class BibleSearchPlugin extends Plugin {
 	}
 
 	async loadSettings() {
-		this.settings = Object.assign({}, DEFAULT_SETTINGS, await this.loadData());
+		const saved = await this.loadData();
+		this.settings = Object.assign({}, DEFAULT_SETTINGS, saved);
+		if (saved && saved.pageTag === undefined) this.settings.pageTag = this.settings.templateTag;
 	}
 
 	async saveSettings() {
@@ -3714,6 +4045,7 @@ module.exports.__testables = {
 	downloadOnThisDayPack, ONTHISDAY_PACK_PATH,
 	buildChurchHistoryFromVault, downloadChurchHistoryPack, CHURCHHISTORY_PACK_PATH,
 	downloadPrayersPack, PRAYERS_FOLDER,
+	EXTRA_PACKS, packState, isOlderTag, markOf, PUBLISHED_BEFORE_RECORDS, PRAYERS_BEFORE_RECORDS,
 	readLexiconMeta, downloadLexiconPack, lexShapeOk, LEXICON_PACK_PATH, LEXICON_META_PATH,
 	downloadMapsPack, mapsShapeOk, basemapShapeOk, journeysShapeOk, historyMapShapeOk, allotmentsShapeOk,
 	downloadPlatesPack, platesShapeOk, plateBodyShapeOk, PLATES_INDEX_PATH, platePartPath,

@@ -24,6 +24,28 @@
 	background: transparent;
 }
 
+/* The bar above the page when an update is waiting (offerUpdate). */
+.bible-search-update {
+	flex: none;
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 0.5em 1em;
+	padding: 0.6em 1em;
+	font-size: var(--font-ui-small);
+	color: var(--text-normal);
+	background: var(--background-secondary);
+	border-bottom: 1px solid var(--background-modifier-border);
+}
+.bible-search-update p {
+	flex: 1 1 16em;
+	margin: 0;
+}
+.bible-search-update button {
+	flex: none;
+	min-height: 44px;   /* a full-size tap target */
+}
+
 /* settings — rebuild command + quick reference */
 
 /* A declarative setting row whose render() replaced the usual info/control

@@ -24,7 +24,8 @@ A setup wizard does the rest.
 ### Optional extras
 
 The wizard offers these at the end. Take all, some or none. Anything you skip does not
-appear, and you can add it later by running the wizard again.
+appear, and you can add it later by running the wizard again: it rebuilds the page when
+you connect. When a newer version of an extra is out, the wizard offers **Update pack**.
 
 | | |
 | --- | --- |
@@ -50,7 +51,19 @@ The wizard asks two questions:
 - **Which translations?** KJV and BSB by default, WEB optional. All public domain.
 
 A few minutes per translation, then it builds and opens. If you are already set up on
-another device, it adopts the existing page without rebuilding.
+another device, it adopts the existing page without rebuilding. Run the wizard again at
+any time to add another translation or an extra.
+
+## Updating
+
+Updating the plugin does not change the search page by itself. When the page or an extra
+is older than the plugin, a bar above the page says so, with one **Update** button. Nothing
+is downloaded or rebuilt until you press it. If the update fails, or you are offline, the
+page you have keeps working.
+
+What you have changed is kept, and you are told: a search template you edited, a prayer
+you rewrote, a prayer you deleted. An extra whose file was changed is replaced only from the
+wizard, after a warning.
 
 ## Commands
 
@@ -101,15 +114,15 @@ syncing), it says so itself, and `openPassage` has still done its job.
 
 ## Network
 
-Two hosts, only during setup or a rebuild. Never on a schedule.
+Two hosts, only during setup, an update you start or a rebuild. Never on a schedule.
 
 - `bible.helloao.org` — your chosen translations (Free Use Bible API)
 - `raw.githubusercontent.com` — the page template, plus whichever optional extras you
   picked (dictionary, maps, church history, on this day, prayers)
 
 The template is the search page's own HTML and JavaScript. Each plugin release pins
-one tagged version of it, and a rebuild fetches it again only when a plugin update has
-moved that pin. A template you have edited yourself is kept, never overwritten.
+one tagged version of it, and an update or a rebuild fetches it again only when a plugin
+update has moved that pin. A template you have edited yourself is kept, never overwritten.
 
 Every file fetched from `raw.githubusercontent.com` (the template and each extra) is
 checked against the SHA-256 recorded in the plugin release. A file that doesn't match
