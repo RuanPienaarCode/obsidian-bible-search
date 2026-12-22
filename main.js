@@ -23,11 +23,11 @@ const VIEW_TYPE = "bible-search-view";
 // The page asks for these by id through the bridge in wireBridge(); both the
 // in-app builder below and Bible/build-bible-search.js write them here.
 const DATA_PATH = "Bible/search-data";
-/* Where the reader's own marks live. This one file is WRITTEN by the page rather
-   than generated for it, so it is named here as a constant and never derived from
-   anything the iframe sends — see bibleSearchSaveMarks() in wireBridge(). It sits
-   beside the generated sidecars on purpose: the stale-sidecar sweep in the index
-   build is scoped to bd-*, so nothing in there will ever remove it. */
+/* Where the reader's own marks live. What is in this file and in the folder below comes
+   from the reader rather than being generated, so both are named here as constants and
+   never derived from anything the iframe sends — see MarksFiles. They sit beside the
+   generated sidecars on purpose: the stale-sidecar sweep in the index build is scoped
+   to bd-*, so nothing in there will ever remove them. */
 const MARKS_PATH = normalizePath(`${DATA_PATH}/marks.json`);
 const MARKS_MAX = 4e6;
 /* Beside it, one file per device with the changes made there. Only that device writes
@@ -3592,8 +3592,8 @@ class BibleSearchView extends ItemView {
 			/* The reader's own marks — highlights, bookmarks and verse notes — are the
 			   one thing that travels the other way, out of the page and into the vault.
 			   Deliberately NOT part of bibleSearchLoadData's id whitelist: a write needs
-			   a path the iframe can never name, so both ends are pinned to MARKS_PATH
-			   here and the page only ever hands over an opaque string.
+			   a path the iframe can never name, so MarksFiles alone picks the files, and
+			   the page only ever hands over text and gets text back.
 
 			   Absent file is not an error: it is what a vault looks like before the
 			   first highlight, and the page reads that as "nothing marked yet" rather
