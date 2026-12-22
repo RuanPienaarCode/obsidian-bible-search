@@ -209,6 +209,24 @@ test('changed-extra-is-not-replaced-unasked', async () => {
   await button('On This Day', 'Replace my version').click();
   t.eq(read(at), day('new'), 'the second replaces it');
 });
+test('an-extra-changed-while-the-wizard-is-open-still-warns', async () => {
+  const at = T.ONTHISDAY_PACK_PATH, { vault, p, read } = await vaultFrom({ files: { [at]: day('old') }, settings: await recorded(OTD, at, day('old')) });
+  p.settings.layers = { onthisday: false };
+  const w = await wizard(p, 'connect', 'extras');
+  vault._external(at, day('mine'));
+  await button('On This Day', 'Update pack').click();
+  t.eq(read(at), day('mine'), 'the first press only warns');
+  await button('On This Day', 'Replace my version').click();
+  t.eq([read(at), w.data.layers.onthisday], [day('new'), false], 'the second replaces it, and a layer switched off stays off');
+});
+test('no-second-build-while-setup-is-downloading', async () => {
+  const { p, page } = await vaultFrom(), before = page();
+  const v = await view(p);
+  p.settings.setupDownloads = { BSB: true };   // the wizard is at work behind a closed window
+  await v.press();
+  t.eq(page(), before, 'nothing is built');
+  t.ok(/still being set up/.test(v.text()), v.text());
+});
 test('extras-from-before-the-record-are-known-by-their-content', async () => {
   const at = T.ONTHISDAY_PACK_PATH, state = async (text) => {
     const { p } = await vaultFrom({ files: { [at]: text }, settings: { templateTag: T.VAULT_TAG } });

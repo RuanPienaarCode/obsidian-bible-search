@@ -53,6 +53,12 @@ test('notes-and-words-find-apostrophes', async () => {
   at('tab-words');
   for (const q of ["ram's", 'ram’s']) { await search(q); ok(/shofar/.test($('#results').textContent), 'words: ' + q); }
 });
+test('commentary-finds-quoted-words', () => {
+  _cmx = { idx: { "'grace'": [4], "'tis": [8], "god's": [12], grace: [16], jesus: [20] } }; _cmxKeys = null;
+  const hits = (q) => cmxTokens(q).map((w) => cmxExpand(w).length);
+  eq(['grace', '‘grace’', "'grace'", '“grace”', "'tis", '’tis', 'God’s', "Jesus'"].map(hits), [[2], [2], [2], [2], [1], [1], [1], [1]], 'quote marks round a word change nothing');
+  _cmx = _cmxKeys = null;
+});
 test('one-chapter-books-open-at-the-verse', async () => {
   const ref = (s) => { const r = parseRef(s); return r && [r.book, r.ch, r.v1]; };
   eq(['Jude 5', 'Philemon 6', 'Obadiah 3', '2 John 5', '3 John 4', 'Jude 1', 'Jude 1:3', 'Ruth 2'].map(ref),
@@ -139,6 +145,13 @@ test('phone-second-verse-above-a-tall-card-does-not-jump', async () => {
   tap(verse);
   await sleep(200);
   ok(inView(verse) && verse.getBoundingClientRect().top <= top + 1, `it is where it was tapped or higher: ${top} → ${verse.getBoundingClientRect().top}`);
+}, phone);
+test('phone-arriving-at-a-verse-shows-its-card', async () => {
+  await openVerse('KJV', JOHN, 3, 16);
+  await until(() => $('.study') && !/Loading/.test($('.study').textContent), 'the card opens');
+  await sleep(100);
+  const head = $('.reader-head').getBoundingClientRect().bottom, top = $('.rv[data-v="16"]').getBoundingClientRect().top;
+  ok(inView($('.rv[data-v="16"]')) && top - head < 60, `the verse is at the top, so the card has the room: ${Math.round(top)}, below ${Math.round(head)}`);
 }, phone);
 test('phone-escape-and-paging', async () => {
   await openVerse('KJV', JOHN, 3, 16);

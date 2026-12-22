@@ -2497,21 +2497,24 @@ class OnboardingWizard extends Modal {
 		}
 	}
 
-	// `update` is given for an update, `warning` when it would replace a changed file.
-	packButton(setting, pack, label, update, warning) {
+	// `update` is given for an update. The files are looked at again when it is pressed:
+	// if they are not as downloaded, the first press only warns.
+	packButton(setting, pack, label, update) {
+		let warned = false;
 		setting.addButton((b) => {
 			if (pack.tip) b.setTooltip(pack.tip);
 			b.setButtonText(label).onClick(async () => {
-				if (warning) {
-					setting.setDesc(warning);
-					b.setButtonText("Replace my version");
-					warning = null;
-					return;
-				}
 				b.setButtonText("Downloading…").setDisabled(true);
 				try {
+					if (update && !warned && await packState(this.app, this.plugin.settings, pack) === "edited") {
+						warned = true;
+						setting.setDesc(`The ${pack.name} files in this vault were changed, or were not made by this plugin. Updating replaces them, and what was changed is lost.`);
+						b.setButtonText("Replace my version").setDisabled(false);
+						return;
+					}
 					const n = await this.plugin.installPack(pack, update);
-					this.data.layers[pack.key === "plates" ? "places" : pack.key] = true;
+					// A layer the reader has switched off stays off when its files are updated.
+					if (!update) this.data.layers[pack.key === "plates" ? "places" : pack.key] = true;
 					new Notice(update
 						? `${pack.name} updated.` + (update.kept ? ` ${update.kept} notes were kept, because you changed them.` : "")
 						: pack.done(n));
@@ -2526,11 +2529,9 @@ class OnboardingWizard extends Modal {
 	// Looking at the files takes a moment, so the button joins the row when it is known.
 	offerPackUpdate(setting, pack) {
 		this.plugin.packStates().then((states) => {
-			const state = states[pack.key], update = { kept: 0 };
-			const label = pack.key === "plates" ? "Update plates" : "Update pack";
-			if (state === "old") this.packButton(setting, pack, label, update);
-			if (state === "edited") this.packButton(setting, pack, label, update,
-				`The ${pack.name} files in this vault were changed, or were not made by this plugin. Updating replaces them, and what was changed is lost.`);
+			if (states[pack.key] === "old" || states[pack.key] === "edited") {
+				this.packButton(setting, pack, pack.key === "plates" ? "Update plates" : "Update pack", { kept: 0 });
+			}
 		}, (e) => console.warn("Bible Search: couldn't look at the extras —", e));
 	}
 
@@ -3860,7 +3861,8 @@ class BibleSearchPlugin extends Plugin {
 		const states = await this.packStates();
 		const named = (state) => andList(EXTRA_PACKS.filter((p) => states[p.key] === state).map((p) => p.name));
 		const lines = [];
-		if (isOlderTag(pageTag || this.settings.pageTag, VAULT_TAG)) lines.push("This search page is from an older version of Bible Search.");
+		const tag = pageTag || this.settings.pageTag;
+		if (isOlderTag(tag, VAULT_TAG)) lines.push(`This search page ${tag ? "is" : "may be"} from an older version of Bible Search.`);
 		if (named("old")) lines.push(`There is a newer version of these extras: ${named("old")}.`);
 		if (this.settings.extrasWaiting) lines.push("Extras you downloaded are not on this page yet.");
 		if (!lines.length) return null;
@@ -3872,7 +3874,8 @@ class BibleSearchPlugin extends Plugin {
 	 * whatever goes wrong before that leaves the old one working. Resolves with
 	 * { done, message }: done when the page was built again; the message is for the reader. */
 	async updateAll(say) {
-		if (this._rebuilding || this._setupRunning) return { done: false, message: "Bible Search is already busy with a rebuild. Try again in a moment." };
+		// The wizard's own downloads carry on behind a closed window, and end in a build.
+		if (this._rebuilding || this._setupRunning || this.settings.setupDownloads) return { done: false, message: "Bible Search is still being set up or rebuilt. Try again when that has finished." };
 		this._rebuilding = true;
 		const stop = this.setupStop(), notes = [];
 		let failed = false;
