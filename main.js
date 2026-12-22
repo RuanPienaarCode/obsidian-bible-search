@@ -707,8 +707,8 @@ function parseMarks(text) {
 }
 
 // What `marks` says about every entry of one kind: key → { text, m, raw }, where a
-// removed entry has no text, and a removed note may have `saw`. Entries that make no sense are left out, and so are
-// never touched in the file.
+// removed entry has no text, and a removed note may have `saw`. Entries that make no
+// sense are left out, and so are never touched in the file.
 function markEntries(kind, marks) {
 	const out = new Map();
 	const values = asObject(marks)[kind];
@@ -764,6 +764,7 @@ function laterMark(a, b) {
  *   base.nt   for a note with unsaved words: the note they started from, or null
  *   base.seed what the page only started with — the device's own copy, the default
  *             colours — which says nothing against a file that exists
+ *   base.shown  where a colour is looked up as well, when `mine` is not all the page has
  * Returns fileText itself when nothing differs, so nothing is written. */
 function mergeMarks(fileText, mine, base) {
 	const file = fileText === null ? null : parseMarks(fileText);
@@ -808,7 +809,7 @@ function mergeInto(file, mine, base) {
 		}
 	}
 	const putSet = (id, set) => { all.sets.set(id, set); touched.sets.add(id); };
-	const spare = [file, mine, seed].map((m) => markEntries("sets", m));
+	const spare = [file, mine, seed, asObject(base).shown].map((m) => markEntries("sets", m));
 	const edited = () => MARK_KINDS.some((kind) => touched[kind].size);
 	// A file with no colours at all gets the ones the page has been showing.
 	if (edited() && ![...all.sets.values()].some((x) => x.text)) {
@@ -1021,11 +1022,13 @@ function combineMarks(mainText, devices) {
  *   touched  the verses whose note this save changed in it
  *   main     the text marks.json must hold; mainText itself when it already does
  * `base` is mergeMarks' base. `last` is what the file holds now, when a save is made again
- * from what it held before: its times are used up. */
-function recordMarks(mainText, devices, me, mine, base, last) {
-	const main = mainText === null ? null : parseMarks(mainText), view = combineInto(main, devices);
-	const from = asObject(asObject(base).nt), seed = asObject(base).seed, list = deviceNotes(devices);
-	const merged = mergeInto(view, view ? onlyEdited(mine, from) : mine, { nt: from, seed });
+ * from what it held before: its times are used up. `held`: see carriedMarks. */
+function recordMarks(mainText, devices, me, mine, base, last, held = []) {
+	const main = mainText === null ? null : parseMarks(mainText), all = combineInto(main, devices);
+	const seed = asObject(base).seed, list = deviceNotes(devices);
+	const { edits, from, gaps } = carriedMarks(mine, base, all, [...held, seed]);
+	const view = mergeInto(all, gaps, { seed });
+	const merged = mergeInto(view, edits, { nt: from, seed, shown: mine });
 
 	const old = asObject(devices[me]), own = { v: 1, ...old, sets: Array.isArray(old.sets) ? old.sets.slice() : [], changed: { ...asObject(old.changed) }, saw: { ...asObject(old.saw) } };
 	const touched = new Set(), used = new Set();
@@ -1088,12 +1091,35 @@ function recordMarks(mainText, devices, me, mine, base, last) {
 	return { own, changed, touched, main: out === main ? mainText : marksText(out) };
 }
 
-/* A page sends every note it shows. Only the ones its reader changed count: another may
- * be old by now, and the files know better. */
-function onlyEdited(mine, from) {
-	const pick = (o) => Object.fromEntries(Object.entries(asObject(o)).filter(([k]) => hasOwn(from, k)));
-	const changed = asObject(asObject(mine).changed);
-	return { ...mine, nt: pick(asObject(mine).nt), changed: { ...changed, nt: pick(changed.nt) } };
+/* A page sends every mark it shows. One its reader did not change may be old by now, and
+ * the files know better: it never goes into this device's file, and never overrules them.
+ * It only fills a gap, where marks.json has lost it and nothing says it was removed.
+ *   held    what the page may still have as it was: what it was given, what it last sent
+ *           and what it started with. The first says best what a mark was.
+ *   Returns `edits`, the page's marks without those, `from`, base.nt for the notes that
+ *   did change, and `gaps`, the marks to put back into `view`. */
+function carriedMarks(mine, base, view, held) {
+	const nt = markEntries("nt", mine), from = {}, edits = { ...mine, changed: {} }, gaps = { sets: [], hl: {}, bm: {}, nt: {}, changed: {} };
+	for (const [k, was] of Object.entries(asObject(asObject(base).nt))) {
+		const x = nt.get(k), old = asObject(was).t;
+		if (((x && x.text) || "") !== (typeof old === "string" ? old : "")) from[k] = was;   // else put back as it was
+	}
+	for (const kind of MARK_KINDS) {
+		const known = held.map((m) => markEntries(kind, m)), have = markEntries(kind, view), carried = new Set();
+		const times = gaps.changed[kind] = {};
+		for (const [k, x] of markEntries(kind, mine)) {
+			if (kind === "nt" ? hasOwn(from, k) : !known.some((m) => { const a = m.get(k); return a && a.text === x.text && a.m === x.m; })) continue;
+			carried.add(k);
+			const best = (known[0] && known[0].get(k)) || x;
+			if (have.has(k) || !x.text || !best.text) continue;
+			if (kind === "sets") gaps.sets.push(best.raw); else gaps[kind][k] = best.raw;
+			if (kind !== "nt" && best.m) times[k] = best.m;
+		}
+		const pick = (o) => Object.fromEntries(Object.entries(asObject(o)).filter(([k]) => !carried.has(k)));
+		edits[kind] = kind === "sets" ? (Array.isArray(mine.sets) ? mine.sets : []).filter((s) => !(s && carried.has(s.id))) : pick(mine[kind]);
+		edits.changed[kind] = pick(asObject(mine.changed)[kind]);
+	}
+	return { edits, from, gaps };
 }
 
 /* A page from before marks were dated sends its whole copy with no times. Comparing
@@ -1243,7 +1269,7 @@ class MarksFiles {
 			const main = await this.readMain(), text = combineMarks(main, await this.readDevices());
 			let written = true;
 			if (main !== null && text !== main && text.length <= MARKS_MAX) {
-				try { written = await this.writeMain(main, text); } catch (e) { this.behind(e); }
+				try { written = await this.writeMain(main, text); if (written) this.told = false; } catch (e) { this.behind(e); }
 			}
 			if (!written && tries < 5) continue;
 			if (main !== null) this.lastMain = text;
@@ -1252,9 +1278,10 @@ class MarksFiles {
 		}
 	}
 
-	// marks.json could not be brought up to date. Nothing is lost by it here: say so once.
+	// marks.json could not be brought up to date. Nothing is lost by it here: say so once,
+	// until a save or an opening has written it again.
 	behind(e) {
-		if (!this.told) new Notice("Bible Search: your marks are saved on this device, but marks.json could not be updated. " + ((e && e.message) || e), 10000);
+		if (!this.told) new Notice("Bible Search: your marks are saved on this device, but marks.json could not be updated. Other devices may not show these marks yet. " + ((e && e.message) || e), 10000);
 		this.told = true;
 	}
 
@@ -1263,14 +1290,15 @@ class MarksFiles {
 	 * keeps the change as unsaved. marks.json is a copy: when it cannot be written, the
 	 * next save or opening brings it up to date.
 	 * `base` is what a current page sends along (see mergeMarks), or null from an older
-	 * one. `pane` is for an older page: the marks it held at its last save, and its seed. */
+	 * one. `pane` is what is known of the page: `given`, the marks it was last given,
+	 * `marks`, those it held when it opened or at its last save, and an older page's seed. */
 	save(mine, base, pane) {
 		return this.inTurn(async () => {
-			let kept = null;
+			const held = [pane.given, pane.marks];
 			if (!base) {
 				// Which marks its reader changed: those that differ from what it held.
 				const dated = pane.marks ? dateMarks(mine, pane.marks, Date.now()) : { marks: mine, from: Object.fromEntries(Object.keys(asObject(mine.nt)).map((k) => [k, null])) };
-				mine = kept = dated.marks;
+				mine = dated.marks;
 				base = { nt: dated.from, seed: pane.seed };
 			}
 			let main, broken = null;
@@ -1282,26 +1310,27 @@ class MarksFiles {
 			}
 			// What the save is made from: marks.json, or what it last held if it has gone since.
 			const known = () => (main === null && this.lastMain !== undefined ? this.lastMain : main);
-			let { text, before } = await this.saveOwn(known(), mine, base);
-			if (kept) pane.marks = kept;
+			let { text, before } = await this.saveOwn(known(), mine, base, held);
+			pane.marks = mine;
 			try {
 				if (broken) throw broken;
 				for (let tries = 1; text !== main && !(await this.writeMain(main, text)); tries++) {
 					// A sync came in between: the save is made again, from what is there now.
 					if (tries === 5) { text = await this.refresh(); break; }
 					main = await this.readMain();
-					text = (await this.saveOwn(known(), mine, base, before)).text;
+					text = (await this.saveOwn(known(), mine, base, held, before)).text;
 				}
 				this.told = false;
 			} catch (e) { this.behind(e); }
 			this.lastMain = text;
+			pane.given = parseMarks(text);
 			return text;
 		});
 	}
 
 	/* The device file's part of a save. Returns the `text` marks.json must hold, and what the
 	 * device file held `before`: pass that back to make the same save again. */
-	async saveOwn(main, mine, base, before) {
+	async saveOwn(main, mine, base, held, before) {
 		const devices = await this.readDevices();
 		let me = this.deviceName();
 		let f = this.app.vault.getAbstractFileByPath(devicePath(me));
@@ -1314,7 +1343,7 @@ class MarksFiles {
 			if (before === undefined) before = now;
 			if (before === null) delete devices[me];
 			else devices[me] = parseMarks(before);
-			saved = recordMarks(main, devices, me, mine, base, last);
+			saved = recordMarks(main, devices, me, mine, base, last, held);
 			return saved.changed ? marksText(saved.own) : now;
 		};
 		if (f instanceof TFile) await this.app.vault.process(f, record);
@@ -3604,12 +3633,12 @@ class BibleSearchView extends ItemView {
 			   first highlight, and the page reads that as "nothing marked yet" rather
 			   than as a failure it should warn about. */
 			const files = this.plugin.marksFiles;
-			const pane = { marks: null, seed: null };   // see MarksFiles.save
+			const pane = { given: null, marks: null, seed: null };   // see MarksFiles.save
 			const plain = (text) => text.replace(/^\uFEFF/, "");   // the page parses it
 			win.bibleSearchLoadMarks = async () => {
 				const text = await files.load();
 				const marks = text === null ? null : parseMarks(text);
-				Object.assign(pane, oldPageMarks(win, marks));
+				Object.assign(pane, oldPageMarks(win, marks), { given: marks });
 				return marks && plain(text);
 			};
 			win.bibleSearchSaveMarks = async (json, base) => {

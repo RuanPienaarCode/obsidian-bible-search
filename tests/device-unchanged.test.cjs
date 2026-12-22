@@ -67,6 +67,39 @@ test('start-again-after-deleting-everything', async () => {
   await write(q, () => q.note(X, 'new'));
   t.eq([texts(d.marks()), d.marks().hl, texts(own(d))], [{ [X]: 'new' }, {}, { [X]: 'new' }], 'and what was there does not return');
 });
+test('stale-main-file-does-not-drop-a-note-still-on-screen', async () => {
+  const old = marks(), full = marks({ nt: { [V]: { t: 'made on 1.3.0', m: 500 } } });
+  for (const [what, open] of PAGES) {
+    const d = await device(A, full), p = await open(d);
+    d.sync(old);
+    await write(p, () => p.note(X, 'another'));
+    t.eq(texts(d.marks()), { [V]: 'made on 1.3.0', [X]: 'another' }, `${what} puts it back`);
+    t.eq(texts(own(d)), { [X]: 'another' }, 'and does not call it its own');
+  }
+  const d = await device(A, full), p = await openPage(d, clock);
+  p.note(V, 'a slip'); p.note(V, 'made on 1.3.0');
+  d.sync(old);
+  await p.save();
+  t.eq([texts(d.marks()), own(d)], [{ [V]: 'made on 1.3.0' }, null], 'also one that was changed and put back');
+});
+test('note-put-back-does-not-hide-a-newer-one', async () => {
+  // Two devices' notes, joined, reach this one in marks.json only, and an old marks.json
+  // follows. Put back as if an older version had written it, the joined note would stand
+  // on its time, over a note from a device whose clock is behind.
+  const one = await device(B, marks(), { [ownPath(C)]: file({ nt: { [V]: { t: 'third', m: 90 } }, saw: { [V]: {} } }) });
+  now = 2000;
+  const p = await openPage(one, clock);
+  p.note(V, 'second' + JOIN + 'third'); await p.save();
+  for (const [what, open] of PAGES) {
+    const d = await device(A, one.text()), q = await open(d);
+    d.sync(marks());
+    await write(q, () => q.note(X, 'another'));
+    t.eq(texts(d.marks())[V], 'second' + JOIN + 'third', `${what} puts it back`);
+    d.vault._external(ownPath(B), one.vault._store.get(ownPath(B)));
+    d.vault._external(ownPath(C), file({ nt: { [V]: { t: 'third, changed behind time', m: 95 } }, saw: { [V]: {} } }));
+    t.eq((await openPage(d, clock)).text(V), 'second' + JOIN + 'third, changed behind time', 'as the copy it was: the device files decide once they are here');
+  }
+});
 test('deletion-arrives-before-its-device-file-hides-nothing-unseen', async () => {
   const theirs = file({ nt: { [V]: { t: 'theirs', m: 300 } }, saw: { [V]: {} } });
   const b = await device(B, marks(), { [ownPath(B)]: theirs }), q = await openPage(b, clock);
@@ -109,6 +142,55 @@ test('old-gone-entry-is-ignored', async () => {
   t.ok(left.gone[V].m !== left.changed.nt[V], 'the entry is from an earlier deletion');
   const e = await device(B, left, { [ownPath(B)]: file({ nt: { [V]: { t: 'older', m: left.changed.nt[V] - 1 } }, saw: { [V]: {} } }) });
   t.eq((await openPage(e, clock)).text(V), null, 'so the later time decides, as for any older version');
+});
+test('unchanged-highlight-is-not-written-to-own-file', async () => {
+  const full = marks({ hl: { [V]: 's2', [W]: 's1' }, bm: { [V]: 1 }, sets: [...M.SETS, { id: 'r1', name: 'Promise', color: '#ff0000' }], changed: { hl: { [V]: 50 }, bm: { [V]: 50 }, sets: { r1: 40 } } });
+  for (const [what, open] of PAGES) {
+    const d = await device(A, full), p = await open(d);
+    d.sync(marks({ hl: { [W]: 's1' } }));            // an old marks.json: no word of any of it
+    await write(p, () => p.note(X, 'another'));
+    const m = own(d);
+    t.eq([m.hl, m.bm, m.sets, m.changed.hl], [{}, {}, [], {}], `nothing unchanged on ${what}`);
+  }
+});
+test('recoloured-on-1.2.0-stands-with-older-page-open', async () => {
+  for (const [what, open] of PAGES) {
+    const d = await device(A, marks({ hl: { [V]: 's2' } })), p = await open(d);
+    d.sync(marks({ hl: { [V]: 's1' } }));            // 1.2.0 writes no times
+    for (const text of ['one', 'two']) {
+      await write(p, () => p.note(X, text));
+      t.eq([d.marks().hl, own(d).hl], [{ [V]: 's1' }, {}], `with ${what} open`);
+    }
+  }
+});
+test('unchanged-mark-fills-a-gap-only-in-main-file', async () => {
+  const full = marks({ hl: { [V]: 's2', [W]: 's1' }, bm: { [V]: 1, [W]: 1 }, changed: { hl: { [V]: 50, [W]: 50 }, bm: { [V]: 50, [W]: 50 } } });
+  for (const [what, open] of PAGES) {
+    const d = await device(A, full), p = await open(d);
+    d.sync(marks({ changed: { hl: { [V]: 50 }, bm: { [V]: 50 } } }));
+    await write(p, () => p.note(X, 'another'));
+    t.eq([d.marks().hl, d.marks().bm], [{ [W]: 's1' }, { [W]: 1 }], `${what}: back where nothing says removed, and only there`);
+    t.eq([own(d).hl, own(d).bm], [{}, {}], 'never in the device’s own file');
+  }
+});
+test('a-change-made-during-a-save-does-not-make-the-rest-changes', async () => {
+  // The page does not take in the answer to a save when its reader did more meanwhile.
+  const d = await device(A, marks({ hl: { [V]: 's2' } })), p = await openPage(d, clock);
+  d.sync(marks({ hl: { [V]: 's1' } }));
+  const send = async (from) => p.win.bibleSearchSaveMarks(JSON.stringify(p.marks), JSON.stringify({ nt: from, seed: null }));
+  p.note(X, 'one'); await send({ [X]: null });
+  p.note(X, 'two'); await send({ [X]: { t: 'one', m: 1 } });
+  t.eq([d.marks().hl, own(d).hl, d.marks().nt[X].t], [{ [V]: 's1' }, {}, 'two'], 'the colour set elsewhere stands');
+});
+test('removed-colour-returns-with-a-new-highlight', async () => {
+  const red = { id: 'r1', name: 'Promise', color: '#ff0000' };
+  for (const [what, open] of PAGES) {
+    const d = await device(A, marks({ sets: [...M.SETS, red] })), p = await open(d);
+    d.sync(marks({ changed: { sets: { r1: 60 } } }));  // removed elsewhere, still on this page
+    if (p.highlight) p.highlight(V, 'r1'); else p.marks.hl[V] = 'r1';
+    await p.save();
+    t.eq([d.marks().hl, d.marks().sets.find((s) => s.id === 'r1')], [{ [V]: 'r1' }, red], `the reader of ${what} has just used it`);
+  }
 });
 
 (async () => { const only = process.argv[2]; await H.runCases(cases.filter(([n]) => !only || n.includes(only))); t.done('What a page carries along changes nothing, and nothing known is dropped'); })();
