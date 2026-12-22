@@ -93,8 +93,8 @@ Good to know:
 
 - **Keep the `marks` folder**, including files from devices you no longer use. Their marks
   may be nowhere else.
-- **Delete a note in Bible Search**, not in the files. A note taken out of `marks.json` by
-  hand comes back.
+- **Delete notes, highlights and bookmarks in Bible Search**, not in the files. Taken out
+  of `marks.json` by hand, they can come back.
 - **Update the plugin on every device.** On version 1.2.0, a note you delete can come back
   and a changed highlight can be overruled. Notes written with an older version can still
   be lost in a sync.
