@@ -544,7 +544,7 @@ test('a-new-install-gets-every-map-file', async () => {
   await serve({ ...served, ...PACKS });
   await p.installPack(T.EXTRA_PACKS.find((x) => x.key === 'places'));
   for (const f of packFiles('places')) t.eq(read(f.path), PACKS[f.rel], f.rel);
-  t.eq(vault._writes.length, 13, 'each written once');
+  t.eq(vault._writes.length, 14, 'each written once');
   t.eq((await p.packStates()).places, 'current', 'and nothing more to fetch');
 });
 test('older-maps-are-offered-the-new-files-and-stay-until-then', async () => {
@@ -567,7 +567,7 @@ test('a-map-download-that-is-cut-off-changes-nothing', async () => {
   }
 });
 test('map-files-that-belong-together-arrive-together-or-not-at-all', async () => {
-  for (const fresh of [true, false]) for (let n = 1; n <= 13; n++) {
+  for (const fresh of [true, false]) for (let n = 1; n <= packFiles('places').length; n++) {
     const { vault, p, files } = fresh ? { ...await vaultFrom({ settings: { templateTag: T.VAULT_TAG } }), files: {} } : await olderMaps('older ');
     await serve({ ...served, ...PACKS });
     const real = { create: vault.create, process: vault.process, modify: vault.modify };
@@ -615,7 +615,7 @@ test('a-little-picture-never-waits-for-its-list-nor-a-list-for-its-pictures', as
 test('a-map-file-of-the-wrong-shape-is-refused', async () => {
   const good = require('./helpers/map-packs.cjs');
   const wrong = { mg: [{ g: [1] }, { h: 5 }, { a: null }], rl: [{ mime: 'text/html' }, { b: [0, 0, 1] }, { data: '"><script>' }], rw: [{ w: 0 }, { b: null }],
-    rd: [{ r: [] }, { r: [[1, ['x']]] }, { r: [[1]] }], rm: [{ maps: [] }, { maps: [{ id: 'a' }] }, { arcs: [['x']] }, { eras: 'a' }], mi: [{ mime: 'image/svg+xml' }, { cells: [] }, { foot: null }], me: [{ e: [{}] }, { at: null }, { h: 1 }] };
+    rd: [{ r: [] }, { r: [[1, ['x']]] }, { r: [[1]] }], rm: [{ maps: [] }, { maps: [{ id: 'a' }] }, { arcs: [['x']] }, { eras: 'a' }], em: [{ maps: [] }, { maps: [{ id: 'a' }] }, { arcs: [['x']] }, { eras: 'a' }], mi: [{ mime: 'image/svg+xml' }, { cells: [] }, { foot: null }], me: [{ e: [{}] }, { at: null }, { h: 1 }] };
   for (const id of NEW_MAPS) for (const change of [...wrong[id], { v: 2 }]) {
     const { vault, p, files } = await olderMaps('older ');
     await serve({ ...served, [`data/${id}.json`]: JSON.stringify({ ...good[id], ...change }) });

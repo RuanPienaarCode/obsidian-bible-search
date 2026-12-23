@@ -11,7 +11,7 @@ const t = H.counter();
 const cases = [];
 const test = (name, fn) => cases.push([name, fn]);
 
-const PACKS = ['mg', 'rl', 'rw', 'rd', 'rm', 'me', 'mi'];
+const PACKS = ['mg', 'rl', 'rw', 'rd', 'rm', 'em', 'me', 'mi'];
 const at = (id) => `Bible/search-data/${id}.json`;
 const page = async (others) => {
   const d = await D.makeDevice(mod, H, undefined, others), win = {};
