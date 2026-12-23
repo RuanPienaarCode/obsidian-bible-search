@@ -1513,12 +1513,14 @@ async function ensureTemplate(app, settings, onProgress, stop) {
  * line breaks and footnote markers ({noteId}). The vault format is one line per
  * verse, so flatten to a single spaced string. Same logic as import-bible.js. */
 function apiVerseText(content) {
-	const out = [];
+	let out = "";
 	for (const part of content || []) {
-		if (typeof part === "string") out.push(part);
-		else if (part && typeof part.text === "string") out.push(part.text);
+		const text = typeof part === "string" ? part : part && part.text;
+		// The source drops the space at a break. A part that opens with a closing mark
+		// (a quote after a footnote) had none.
+		if (typeof text === "string") out += (/^[”’)\]},.;:!?…]/.test(text) ? "" : " ") + text;
 	}
-	return out.join(" ").replace(/\s+/g, " ").trim();
+	return out.replace(/\s+/g, " ").trim();
 }
 
 /* Download one translation into Bible/{TRANS}/ in the exact shape the parser
