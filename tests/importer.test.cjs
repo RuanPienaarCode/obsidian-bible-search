@@ -3,9 +3,9 @@
    footnote or a line of poetry is, and a part may hold nothing but the closing quote mark.
    The plugin and scripture-vault's tools/import-bible.js each put the parts together.
 
+     BIBLE_SEARCH_TEMPLATE=<scripture-vault>/Bible/bible-search-template.html \
      node tests/importer.test.cjs
 
-   BIBLE_SEARCH_TEMPLATE names scripture-vault's Bible/bible-search-template.html.
    The verses are the source's own (bible.helloao.org; the BSB and WEB are public domain). */
 const fs = require('fs');
 const os = require('os');
