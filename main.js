@@ -331,7 +331,7 @@ const DOWNLOADABLE = [
 // without having been part of a reviewed release. Both are written by
 // tools/pin-release.js from the tag itself.
 // BEGIN PINNED — written by tools/pin-release.js; never edit by hand
-const VAULT_TAG = "v1.5.0";
+const VAULT_TAG = "v1.5.1";
 const PINNED_SHA256 = {
 	"Bible/bible-search-template.html": "f05170f3fc320f8a4b539884d09eb1ba8e9131bc04f0acf2896ad48539e323aa",
 	"data/allotments.json": "8fa44d7c48c9700752cf49e4847778a169d7745d546011093af2917ffdc779b7",
@@ -339,9 +339,9 @@ const PINNED_SHA256 = {
 	"data/basemap.json": "de8d45688d51228f1ef92aebd7083b2bbd4582c612fa951c64711f9465974576",
 	"data/church-history.json": "3fdd9a4ab1f74a49f133ecd273428f444e2382f451806c83154aca47532ee833",
 	"data/em.json": "38f15b45bf4da657c48bba6d49b4b5bee210a4287b0de6368a4940078278640b",
-	"data/history-map.json": "8a7073e1398e4722f6ed659fca996e90be8e377200d24f39770d63fa322a5ed4",
+	"data/history-map.json": "e518d7243972ccad1d588c4455bc2d341ffa34f1a987c9f23c06643e1d82d4a3",
 	"data/journeys.json": "356682b205ebbeea3959df4b4b6eeefc193c0c448e57b511973731d3b2aa70a7",
-	"data/lexicon.json": "f2e91403cb2185a6ba85b1a4221151bea60d6558871b77b1018ccefe794d198c",
+	"data/lexicon.json": "4548bb8846f6a02c4529e4bb4d64a536f580703ec36cb37a430f1f8da5b8808d",
 	"data/me.json": "6644ebf3f9d379b6bb4a05f611ad2fc886564f0df543e02b323abcebf9ffc9ac",
 	"data/mg.json": "f3bfbb65981ee6753df6322d436e10d7f7a48aa4732433adb0518a4032ff8ad6",
 	"data/mi.json": "ebbb675b2d08a8ecaa9eec8486581cc3e5ee1651ba3403211c047515066c2ff1",
