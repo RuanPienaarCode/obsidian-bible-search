@@ -587,6 +587,94 @@ const LEX = [
   ['G2889', 'κόσμος', 'kósmos', 'kos-mos', 'orderly arrangement, i.e. decoration; by implication, the world', 'adorning, world', 'probably from the base of κομίζω', ''],
 ];
 
+test('enter_opens_a_reference', async () => {
+  go('search');
+  const ask = async (q) => { $q.focus(); $q.value = q; $q.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); await sleep(400); };
+  await ask('john 3 16');
+  await until(() => !$reader.hidden && $('.study'), 'the verse opens');
+  eq([curNav.bi, curNav.ch, $('.rv.target').dataset.v], [JOHN, 3, '16'], 'the one that was typed');
+  tap($('.reader-close'));
+  ok($reader.hidden && $q.value === 'john 3 16', 'and the way back is to the search');
+  await ask('Psalm 23');
+  await until(() => !$reader.hidden, 'a chapter opens');
+  eq([curNav.bi, curNav.ch, !!$('.study')], [18, 23, false], 'with no verse picked');
+  go('search');
+  for (const q of ['Psalm 199', 'John 3:99', 'shepherd']) {
+    await ask(q);
+    ok($reader.hidden, q + ' stays in the search');
+  }
+}, both);
+test('typing_a_reference_shows_the_verse_at_once', async () => {
+  go('search');
+  $q.value = 'John 3:16'; await run();
+  ok($reader.hidden && /For God so loved the world/.test($res.textContent), 'the verse is there without opening anything');
+  ok(/Read John 3/.test($res.textContent) && /Open in Obsidian/.test($res.textContent), 'with the chapter and the note a tap away');
+}, both);
+test('no_exact_match_shows_the_closest_verses_and_says_so', async () => {
+  go('search');
+  for (const [t, words] of [['BSB', /For God so loved the world/], ['KJV', /only begotten Son/]]) {
+    scope = t;
+    $q.value = 'for god so loved the earth'; await run();
+    ok(/come close/i.test($('#status').textContent) && /No verse has all of those words/.test($('#status').textContent), t + ' says they are only close: ' + $('#status').textContent);
+    const first = $res.querySelector('.hit-verse');
+    ok(words.test(first.textContent), t + ' finds the verse: ' + first.textContent);
+    ok(/5 of 6 words match/.test(first.textContent), 'and says how close: ' + first.textContent);
+    eq([...first.querySelectorAll('mark')].map((m) => m.textContent.toLowerCase()).slice(0, 4), ['for', 'god', 'so', 'loved'], 'the words that match are marked');
+  }
+}, both);
+test('a_misspelt_word_finds_the_right_one', async () => {
+  go('search');
+  for (const [t, bad, good] of [['BSB', 'shepard', 'shepherd'], ['KJV', 'shepard', 'shepherd'], ['BSB', 'beleives', 'believes'], ['KJV', 'beleiveth', 'believeth']]) {
+    scope = t;
+    $q.value = bad; await run();
+    ok($('#status').textContent.includes('“' + good + '”') && $('#status').textContent.includes('No verse has “' + bad + '”'), `${t} ${bad}: ${$('#status').textContent}`);
+    ok(new RegExp(good, 'i').test($res.querySelector('.hit-verse mark').textContent), 'the verses have the right word');
+  }
+  $q.value = 'the lord is my shepard'; await run();
+  ok(/“the lord is my shepherd”/.test($('#status').textContent) && $res.querySelectorAll('.hit-verse').length === 1, 'a phrase with one slip: ' + $('#status').textContent);
+});
+test('nothing_close_says_what_to_do_next', async () => {
+  go('search');
+  scope = 'BSB';
+  $q.value = 'zebra crossing'; await run();
+  ok(/Nothing close to “zebra crossing” in the BSB/.test($('#status').textContent), $('#status').textContent);
+  const press = (re) => tap([...$res.querySelectorAll('button')].find((b) => re.test(b.textContent)));
+  press(/Search the KJV/);
+  await until(() => /in the KJV/.test($('#status').textContent), 'the other Bible is searched');
+  eq([scope, $q.value], ['KJV', 'zebra crossing'], 'with the same words');
+  press(/Choose a book/);
+  ok(seen($('#start')), 'or the books');
+}, both);
+test('exact_matches_are_never_mixed_with_close_ones', async () => {
+  go('search');
+  scope = 'BSB';
+  $q.value = 'loved world'; await run();
+  ok(/^1 verse has all these words/.test($('#status').textContent) && !/close/.test($('#status').textContent), $('#status').textContent);
+  eq($res.querySelectorAll('.hit-verse').length, 1, 'only the verse that has them');
+});
+test('a_close_match_waits_until_the_typing_rests', async () => {
+  go('search');
+  scope = 'BSB';
+  let asked = 0; const real = closeVerses; closeVerses = (...a) => { asked++; return real(...a); };
+  const text = 'for god so loved the earth';
+  for (let i = 20; i <= text.length; i++) { $q.value = text.slice(0, i); $q.dispatchEvent(new Event('input', { bubbles: true })); await sleep(190); }
+  eq(asked, 0, 'nothing is looked for between the letters');
+  await until(() => /come close/i.test($('#status').textContent), 'then the close verses come by themselves');
+  eq(asked, 1, 'once');
+  closeVerses = real;
+});
+test('your_own_notes_are_found_by_the_search', async () => {
+  await openVerse('BSB', JOHN, 3, 3);
+  const box = $('.mk-note'); box.value = 'Read this at the graveside'; box.dispatchEvent(new Event('input', { bubbles: true })); await sleep(700);
+  go('search');
+  $q.value = 'graveside'; await run();
+  const own = $('#res .own') || $('.own');
+  ok(own && /Your notes/.test(own.textContent) && /John 3:3/.test(own.textContent) && own.querySelector('mark').textContent === 'graveside', 'a word from a note');
+  tap(own.querySelector('button'));
+  await until(() => !$reader.hidden && $('.study'), 'opens its verse');
+  eq([curNav.ch, $('.rv.target').dataset.v], [3, '3'], 'the right one');
+}, both);
+
 /* The page's own tools, and the host. Runs before any script of the page. */
 function host(cfg) {
   if (location.port === '') return;
