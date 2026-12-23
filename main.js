@@ -1507,16 +1507,77 @@ function apiVerseText(content) {
 	return out.replace(/\s+/g, " ").trim();
 }
 
+/* The two kinds of note a download writes, up to the first verse and whole. Removing a Bible
+ * compares with these too. */
+const chapterHead = (trans, book, ch, suffix) => [
+	"---",
+	`tags: [bible, bible/${trans.toLowerCase()}, bible/chapter]`,
+	`aliases: ["${book} ${ch}${suffix}"]`,
+	`translation: ${trans}`,
+	`book: "${book}"`,
+	`chapter: ${ch}`,
+	"---",
+	"",
+	`# ${book} ${ch}`,
+	"",
+	`Part of [[${book} (${trans})|${book}]] · [[${trans}]] · [[Bible]]`,
+	"",
+];
+const bookNote = (trans, book, total, suffix) => [
+	"---",
+	`tags: [bible, bible/${trans.toLowerCase()}, bible/book]`,
+	`aliases: ["${book} (${trans})"]`,
+	`translation: ${trans}`,
+	`book: "${book}"`,
+	"---",
+	"",
+	`# ${book} (${trans})`,
+	"",
+	`Part of [[${trans}]] · [[Bible]]`,
+	"",
+	"## Chapters",
+	"",
+	Array.from({ length: total }, (_, i) => `[[${book} ${i + 1}${suffix}|${i + 1}]]`).join(" · "),
+	"",
+].join("\n");
+
+/* What a download wrote, so that removing a Bible can tell a reader's words from the Bible's:
+ * Bible/search-data/prints-<BIBLE>.json, { "Ruth/Ruth 1.md": fingerprint of the whole file }.
+ * A file of its own, not the settings: an older version saving its settings would drop it. It
+ * syncs as marks.json does, and only adding or removing a Bible reads it. */
+const printsPath = (trans) => normalizePath(`${DATA_PATH}/prints-${trans}.json`);
+const printOf = async (text) => (await sha256Hex(new TextEncoder().encode(text))).slice(0, 16);
+function parsePrints(text) {
+	try { const p = JSON.parse(text); return p && typeof p === "object" && !Array.isArray(p) ? p : null; } catch (e) { return null; }
+}
+// null when there is no record, or none that can be used.
+async function readPrints(app, trans) {
+	const f = vaultFileAt(app, printsPath(trans));
+	return f ? parsePrints(await app.vault.read(f).catch(() => "")) : null;
+}
+/* Another device may be adding to the same record. One that cannot be written must not stop
+ * the download: chapters without a fingerprint are kept. */
+async function addPrints(app, trans, add) {
+	if (!Object.keys(add).length) return;
+	const at = printsPath(trans), f = vaultFileAt(app, at);
+	try {
+		if (f) await app.vault.process(f, (text) => JSON.stringify({ ...parsePrints(text), ...add }));
+		else { await ensureFolder(app, normalizePath(DATA_PATH)); await app.vault.create(at, JSON.stringify(add)); }
+	} catch (e) { console.warn("Bible Search: the record of downloaded chapters was not saved —", e); }
+}
+
 /* Download one translation into Bible/{TRANS}/ in the exact shape the parser
  * expects (see Bible/README.md) — the in-plugin twin of tools/import-bible.js.
  * `anchor` names chapter files "{Book} {n}.md" with no suffix; exactly one
- * translation per vault may do that. Existing files are always skipped. */
+ * translation per vault may do that. Existing files are never written over; one without a
+ * fingerprint gets it only when its text is what the download would have written. */
 async function importTranslation(app, spec, onProgress, stop) {
 	const { trans, api, anchor } = spec;
 	const meta = (await fetchJson(`${HELLOAO_API}/${api}/books.json`, stop)).books;
 	const byId = new Map(meta.map((b) => [b.id, b]));
 	const suffix = anchor ? "" : ` (${trans})`;
-	const bookSuffix = ` (${trans})`;
+	const folder = `Bible/${trans}/`, prints = { ...await readPrints(app, trans) };
+	const same = async (f, text) => (await app.vault.read(f).catch(() => null)) === text;
 	let wrote = 0, skipped = 0, verses = 0, done = 0;
 	const missing = [], failed = [];
 	// One bad book (transient burst outlasting fetchJson's retries) is recorded
@@ -1529,6 +1590,7 @@ async function importTranslation(app, spec, onProgress, stop) {
 		const info = byId.get(BOOK_IDS[bi]) ||
 			meta.find((b) => b.commonName === book || b.name === book);
 		if (!info) { missing.push(book); continue; }
+		let fresh = {};
 		onProgress?.(`${trans}: ${book} — book ${done + 1} of ${BOOK_ORDER.length}…`, bi / BOOK_ORDER.length, book);
 		try {
 			// A few chapters in flight keeps this quick without hammering the API.
@@ -1537,32 +1599,25 @@ async function importTranslation(app, spec, onProgress, stop) {
 			const worker = async () => {
 				while (next <= total) {
 					const ch = next++;
-					const chPath = `Bible/${trans}/${book}/${book} ${ch}${suffix}.md`;
-					if (app.vault.getAbstractFileByPath(normalizePath(chPath))) { skipped++; continue; }
-					const d = await fetchJson(`${HELLOAO_API}/${api}/${info.id}/${ch}.json`, stop);
-					const lines = [
-						"---",
-						`tags: [bible, bible/${trans.toLowerCase()}, bible/chapter]`,
-						`aliases: ["${book} ${ch}${suffix}"]`,
-						`translation: ${trans}`,
-						`book: "${book}"`,
-						`chapter: ${ch}`,
-						"---",
-						"",
-						`# ${book} ${ch}`,
-						"",
-						`Part of [[${book}${bookSuffix}|${book}]] · [[${trans}]] · [[Bible]]`,
-						"",
-					];
+					const rel = `${book}/${book} ${ch}${suffix}.md`, there = vaultFileAt(app, normalizePath(folder + rel));
+					if (there) { skipped++; if (hasOwn(prints, rel)) continue; }
+					let d;
+					try { d = await fetchJson(`${HELLOAO_API}/${api}/${info.id}/${ch}.json`, stop); }
+					catch (e) { if (!there || e.stopped || e.offline) throw e; continue; }   // nothing is missing, only not known
+					const lines = chapterHead(trans, book, ch, suffix);
 					for (const item of d.chapter.content) {
 						if (item.type !== "verse") continue;
 						const text = apiVerseText(item.content);
 						if (!text) continue;
 						lines.push(`**${item.number}** ${text} ^${item.number}`, "");
-						verses++;
+						if (!there) verses++;
 					}
+					const text = lines.join("\n");
 					checkStop(stop);
-					if (await writeIfAbsent(app, chPath, lines.join("\n"))) wrote++;
+					if (there ? await same(there, text) : await writeIfAbsent(app, folder + rel, text)) {
+						if (!there) wrote++;
+						fresh[rel] = await printOf(text);
+					}
 				}
 			};
 			// allSettled so a failing worker doesn't leave siblings as unhandled
@@ -1575,28 +1630,19 @@ async function importTranslation(app, spec, onProgress, stop) {
 			// Book-level note — the parser ignores it (no chapter number), links use
 			// it. Written only after every chapter landed, so its presence doubles as
 			// the per-book completion marker isTranslationComplete keys off.
-			const chapterLinks = Array.from({ length: total }, (_, i) =>
-				`[[${book} ${i + 1}${suffix}|${i + 1}]]`).join(" · ");
-			await writeIfAbsent(app, `Bible/${trans}/${book}/${book}${bookSuffix}.md`, [
-				"---",
-				`tags: [bible, bible/${trans.toLowerCase()}, bible/book]`,
-				`aliases: ["${book}${bookSuffix}"]`,
-				`translation: ${trans}`,
-				`book: "${book}"`,
-				"---",
-				"",
-				`# ${book}${bookSuffix}`,
-				"",
-				`Part of [[${trans}]] · [[Bible]]`,
-				"",
-				"## Chapters",
-				"",
-				chapterLinks,
-				"",
-			].join("\n"));
+			// Its fingerprint goes first, with those of its chapters: a book that is whole is not
+			// looked at again.
+			const rel = `${book}/${book} (${trans}).md`, there = vaultFileAt(app, normalizePath(folder + rel)), text = bookNote(trans, book, total, suffix);
+			if (!hasOwn(prints, rel) && (!there || await same(there, text))) fresh[rel] = await printOf(text);
+			await addPrints(app, trans, fresh);
+			fresh = {};
+			await writeIfAbsent(app, folder + rel, text);
 			done++;
 			consecutiveFailures = 0;
 		} catch (e) {
+			// What did arrive of this book. After a stop nothing more is written: the next run
+			// compares those chapters with the download instead.
+			if (!(e && e.stopped)) await addPrints(app, trans, fresh);
 			if (e && (e.stopped || e.offline)) throw e;
 			failed.push(book);
 			if (++consecutiveFailures >= 3) {
@@ -1686,8 +1732,7 @@ async function runJob(app, htmlPath, pending, settings, stop, job) {
 	}
 	for (let i = 0; going && i < job.extras.length; i++) going = await fetch(job.extras[i].key, () => job.install(job.extras[i]));
 	// Without a whole Bible there is no page worth opening yet; with one, whatever came is on it.
-	const whole = surveyTranslations(app).translations.some((k) => !DOWNLOADABLE.some((d) => d.trans === k) || isTranslationComplete(app, k));
-	if (error ? waiting && whole : true) {
+	if (error ? waiting && hasWholeBible(app) : true) {
 		try { await build(); } catch (e) { if (!error || (e && e.stopped)) throw e; }
 	}
 	notes.forEach(job.note);
@@ -1767,6 +1812,9 @@ function isTranslationComplete(app, trans) {
 	return BOOK_ORDER.every((book) =>
 		app.vault.getAbstractFileByPath(normalizePath(`Bible/${trans}/${book}/${book} (${trans}).md`)));
 }
+
+// A Bible of the reader's own is as whole as they made it.
+const hasWholeBible = (app) => surveyTranslations(app).translations.some((k) => !DOWNLOADABLE.some((d) => d.trans === k) || isTranslationComplete(app, k));
 
 // Frontmatter + article helpers, ported verbatim from build-bible-search.js.
 function fmValue(fm, key) {
@@ -2982,30 +3030,25 @@ function askFirst(app, { title, body, keep, go }) {
 	});
 }
 
-/* A chapter or book note exactly as a download writes it: its own properties, headings,
- * links and verses, and nothing a reader added. Removing a Bible takes only these. */
-function untouchedBibleNote(text) {
-	const m = /^---\n([\s\S]*?)\n---\n([\s\S]*)$/.exec(text);
+/* For a Bible without a record: whether a note has only what a download writes. Words a reader
+ * typed inside a verse look like the verse, so this cannot see them, and the window says so. */
+function untouchedBibleNote(path, text) {
+	const m = /^Bible\/([^/]+)\/([^/]+)\/\2(?: (\d+))?( \(\1\))?\.md$/.exec(path);
 	if (!m) return false;
-	const props = /^(tags: \[bible, bible\/[a-z0-9]+, bible\/(chapter|book)\]|aliases: \["[^"\]]*"\]|translation: \w+|book: "[^"]*"|chapter: \d+)$/;
-	if (!m[1].split("\n").every((l) => props.test(l))) return false;
-	const links = /^\[\[[^\]]+\]\]( · \[\[[^\]]+\]\])*$/, seen = new Set();
-	const once = (what) => !seen.has(what) && !!seen.add(what);
-	return m[2].split("\n").every((l) => {
+	const [, trans, book, ch, suffix = ""] = m;
+	if (!ch) {
+		const total = (text.match(/\|\d+\]\]/g) || []).length;
+		return ["", ` (${trans})`].some((s) => text === bookNote(trans, book, total, s));
+	}
+	const head = chapterHead(trans, book, ch, suffix).join("\n") + "\n";
+	let last = 0;
+	return text.startsWith(head) && text.slice(head.length).split("\n").every((l) => {
 		if (!l.trim()) return true;
-		if (/^# [\w ]+( \(\w+\))?$/.test(l)) return once("title");
-		if (l === "## Chapters") return once("chapters");
-		if (l.startsWith("Part of ") && links.test(l.slice(8))) return once("part");
-		if (links.test(l)) return seen.has("chapters") && once("links");
-		const v = VERSE_RE.exec(l);
-		return !!v && v[1] === v[3] && !/\[\[|==|%%|\*\*|~~|<|#\w/.test(v[2]);
+		const v = VERSE_RE.exec(l), n = v && +v[1];
+		if (!v || v[1] !== v[3] || n <= last || /\[\[|\]\(|:\/\/|==|%%|\*\*|~~|<|#\w/.test(v[2])) return false;
+		last = n;
+		return true;
 	});
-}
-/* Words added inside a verse look like the verse. But a book's own note is written after all
- * its chapters, so a chapter newer than that was changed since, or fetched again: it stays. */
-function laterThanItsBook(file) {
-	const dir = file.parent, book = dir && dir.children.find((c) => c instanceof TFile && (c.basename === dir.name || c.basename.startsWith(dir.name + " (")));
-	return !!(book && book !== file && book.stat && file.stat && file.stat.mtime - book.stat.mtime > 6e5);
 }
 
 const keptTemplate = (t) => (t === "adopted"
@@ -3577,6 +3620,12 @@ class BibleSearchView extends ItemView {
 				showState("book-open", busy ? "Your Bible is on its way" : "No Bible here yet",
 					[busy ? "The page opens here when the first Bible is ready." : "Choose a Bible and it is saved in this vault, to read and search offline."],
 					[[busy ? "Show the download" : "Set up", () => new OnboardingWizard(this.app, this.plugin).open()]]);
+				return;
+			}
+			if (!hasWholeBible(this.app)) {
+				showState("book-open", "Your Bible is not finished yet",
+					["The download stopped before a whole Bible was here. What did arrive is in your vault, and setup gets the rest."],
+					[["Carry on with setup", () => new OnboardingWizard(this.app, this.plugin).open()]]);
 				return;
 			}
 			showState("file-warning", "The Bible page file is missing", ["It may have been moved or deleted. Your Bibles, highlights and notes are safe."], [
@@ -4544,11 +4593,15 @@ class BibleSearchPlugin extends Plugin {
 		const x = shelfOf(this.app, this.settings).find((s) => s.key === key);
 		if (!x || !x.has || x.own) return false;
 		const safe = "Your own notes and highlights are not touched.";
-		const body = x.kind === "bible" ? [`${x.name} goes to the bin (${mbText(x.mb)}). ${safe}`, "Chapters you wrote in are kept."].concat(this.linksInto(key))
+		const prints = x.kind === "bible" ? await readPrints(this.app, key) : null;
+		const body = x.kind === "bible" ? (prints
+			? [`${x.name} goes to the bin (${mbText(x.mb)}). ${safe}`, "Chapters you wrote in are kept."]
+			: [`${x.name} goes to the bin (${mbText(x.mb)}). Highlights, and notes you made on the Bible page or elsewhere in this vault, are not touched.`,
+				"Anything you typed inside the verses goes to the bin as well. There is no record of how these chapters were when they were downloaded, so your words there cannot be told from the Bible’s. To keep them, copy them to another note first."]).concat(this.linksInto(key))
 			: key === "prayers" ? [`${x.name} are taken off the page. The notes stay in your vault, in the folder ${PRAYERS_FOLDER}. ${safe}`]
 			: [`${x.name} ${key === "places" || key === "plates" ? "go" : "goes"} to the bin (${mbText(x.mb)}). ${safe} You can download ${key === "places" || key === "plates" ? "them" : "it"} again at any time.`];
 		if (!(await askFirst(this.app, { title: `Remove ${x.name}?`, body, keep: "Keep", go: "Remove" }))) return false;
-		await (x.kind === "bible" ? this.removeBible(key) : this.removeExtra(key));
+		await (x.kind === "bible" ? this.removeBible(key, prints) : this.removeExtra(key));
 		return true;
 	}
 
@@ -4586,22 +4639,30 @@ class BibleSearchPlugin extends Plugin {
 		});
 	}
 
-	async removeBible(trans) {
+	/* `prints`: the record the window spoke from. With one, only files that still match it go;
+	 * without, those that show no change. A file that cannot be read stays. */
+	async removeBible(trans, prints) {
 		await this.change(async () => {
 			const folder = this.app.vault.getAbstractFileByPath(normalizePath(`Bible/${trans}`));
 			if (folder instanceof TFolder) {
 				const files = [], walk = (d) => d.children.forEach((c) => (c instanceof TFolder ? walk(c) : files.push(c)));
 				walk(folder);
-				const ours = await mapPool(files, 16, async (f) => f.extension === "md" && !laterThanItsBook(f) && untouchedBibleNote(await this.app.vault.cachedRead(f).catch(() => "")));
+				const ours = await mapPool(files, 16, async (f) => {
+					const text = f.extension === "md" ? await this.app.vault.read(f).catch(() => null) : null;
+					if (text === null) return false;
+					return prints ? prints[f.path.slice(folder.path.length + 1)] === await printOf(text) : untouchedBibleNote(f.path, text);
+				});
 				if (ours.every(Boolean)) await this.bin(folder);
 				else {
 					for (let i = 0; i < files.length; i++) if (ours[i]) await this.bin(files[i]);
 					const left = ours.filter((x) => !x).length;
-					new Notice(`${left} ${left === 1 ? "note" : "notes"} in Bible/${trans} ${left === 1 ? "was" : "were"} kept, because you changed ${left === 1 ? "it" : "them"}.`, 10000);
+					new Notice(`${left} ${left === 1 ? "note" : "notes"} in Bible/${trans} ${left === 1 ? "was" : "were"} kept, because ${left === 1 ? "it was" : "they were"} changed or could not be checked.`, 10000);
 				}
 			}
-			const data = vaultFileAt(this.app, normalizePath(`${DATA_PATH}/bd-${trans}.json`));
-			if (data) await this.bin(data);
+			for (const at of [normalizePath(`${DATA_PATH}/bd-${trans}.json`), printsPath(trans)]) {
+				const data = vaultFileAt(this.app, at);
+				if (data) await this.bin(data);
+			}
 			if (this.settings.setupDownloads) delete this.settings.setupDownloads[trans];
 			await this.saveSettings();
 		});

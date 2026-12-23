@@ -399,6 +399,19 @@ test('old_search_words_are_marked_only_in_what_the_search_opened', async () => {
   await openVerse('KJV', JOHN, 3);
   ok(!marked(), 'nor one opened after the box was emptied');
 });
+/* iOS 15.0 to 15.3 does not know :focus-visible, and drops every rule that names it. */
+test('the_map_shows_where_the_focus_is_without_focus_visible', async () => {
+  go('map'); await until(() => document.querySelectorAll('.atlas button').length > 5, 'the map is up');
+  const drop = (list) => { for (let i = list.cssRules.length - 1; i >= 0; i--) { const r = list.cssRules[i]; if (/:focus-visible/.test(r.selectorText || '')) list.deleteRule(i); else if (r.cssRules && !r.selectorText) drop(r); } };
+  for (const s of document.styleSheets) drop(s);
+  const stops = [...document.querySelectorAll('.atlas button, .atlas a[href], .atlas input, .atlas [tabindex="0"]')].filter((e) => seen(e) && !e.disabled);
+  ok(stops.length > 5, stops.length + ' stops');
+  for (const e of stops) {
+    e.focus(); if (document.activeElement !== e) continue;
+    const o = getComputedStyle(e);
+    ok(o.outlineStyle === 'solid' && parseFloat(o.outlineWidth) >= 2, `${e.className || e.tagName} “${e.textContent.trim().slice(0, 30)}” has an outline: ${o.outline}`);
+  }
+}, both);
 test('closing_a_chapter_from_home_finds_the_book_open_and_the_focus_on_it', async () => {
   go('home');
   $('#home [data-book="42"]').click();

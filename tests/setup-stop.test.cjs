@@ -46,7 +46,8 @@ const cancel = (p) => {
 };
 // Four chapters download side by side, so up to three more answers may already be on their way.
 const IN_FLIGHT = 4;
-const stopAt = (n, fn) => { let writes; onRequest = (i) => { if (i === n) fn(); }; return writes; };
+// At the nth request or the first after it: four at a time can pass n without stopping on it.
+const stopAt = (n, fn) => { let done = false; onRequest = (i) => { if (i >= n && !done) { done = true; fn(); } }; };
 
 const cases = [];
 const test = (name, fn) => cases.push([name, fn]);

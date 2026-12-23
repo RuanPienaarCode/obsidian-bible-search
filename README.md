@@ -49,7 +49,14 @@ step.
 ### Extras
 
 Add or remove each one where you use it (Explore, Map, Look up, or Compare for another Bible), or
-in the settings. Removing one asks first, and never touches your notes or highlights.
+in the settings. Removing one asks first, and never touches your highlights or the notes you made on
+the page.
+
+Removing a Bible keeps every chapter that is not exactly as it was downloaded, so anything you wrote
+in one stays. For that, Bible Search remembers a fingerprint of each chapter as it is downloaded, in
+`Bible/search-data/prints-<BIBLE>.json`. A Bible you downloaded with version 1.6.1 or older has no
+fingerprints. Then chapters with a line, a link or a title of your own are still kept, but **words
+you typed inside a verse go to the bin with the Bible**. The window says so before you choose.
 
 | | | |
 | --- | --- | --- |

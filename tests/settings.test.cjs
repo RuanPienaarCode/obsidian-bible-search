@@ -39,7 +39,7 @@ async function start(files = {}, saved = {}) {
   served = { [TPL]: SHELL, [OTD]: day('new') };
   for (const [rel, text] of Object.entries(served)) T.PINNED_SHA256[rel] = await T.sha256Hex(bytes(text));
   const vault = H.makeVault({ [TPL]: SHELL, [PAGE]: '<title>Bible Search — Bible Study</title>', 'Bible/search-data/bd-KJV.json': '[]', [MARKS]: '{"h":1}', ...bible('KJV', true), ...files });
-  vault.trash = async (f) => { vault._trashed.push(f.path); for (const k of [...vault._store.keys()]) if (k === f.path || k.startsWith(f.path + '/')) vault._store.delete(k); vault._external('.x', ''); };
+  vault.trash = async (f) => { vault._trashed.push(f.path); for (const k of [...vault._store.keys()]) if (k === f.path || k.startsWith(f.path + '/')) vault._store.delete(k); vault._external(`.x${vault._trashed.length}`, ''); };   // a new name each time, so the vault lists its files again
   vault._trashed = [];
   const p = new mod();
   p.app = { vault, workspace: { getLeavesOfType: () => [], openLinkText() {} }, metadataCache: { resolvedLinks: { 'My/Diary.md': { 'Bible/BSB/Ruth/Ruth 1 (BSB).md': 2 } } } };
@@ -135,20 +135,129 @@ test('removing-a-bible-keeps-chapters-the-reader-wrote-in', async () => {
   row('Berean Standard Bible').button(/^Remove$/).click(); await settle(); const m = await answer(true);
   t.ok(/1 of your own notes links/.test(m.contentEl.text), 'links into it are mentioned: ' + m.contentEl.text);
   t.ok(/My own thought/.test(read(mine)), 'the chapter with the reader’s words stays');
-  t.ok(!read('Bible/BSB/John/John 1 (BSB).md') && !read('Bible/search-data/bd-BSB.json'), 'the rest goes');
+  t.ok(!read('Bible/BSB/John/John 1 (BSB).md') && vault._trashed.includes('Bible/search-data/bd-BSB.json'), 'the rest goes');
+  t.eq(JSON.parse(read('Bible/search-data/bd-BSB.json')).length, 1, 'and the page has only the chapter that stayed');
   t.ok(read('Bible/KJV/John/John 1.md') && read(MARKS) === '{"h":1}', 'the other Bible and the highlights stay');
   t.ok(vault._trashed.every((f) => /^Bible\/(BSB|search-data\/bd-BSB)/.test(f)), 'and nothing else was touched');
 });
-test('a-link-or-a-few-words-of-the-reader-keep-a-chapter-too', async () => {
-  const linked = 'Bible/BSB/Ruth/Ruth 1 (BSB).md', later = 'Bible/BSB/John/John 1 (BSB).md';
-  const { show, row, read, p } = await start({ ...bible('BSB'), [linked]: chapter('BSB', 'Ruth', false, '\n[[My sermon]]\n') });
-  // Words added inside a verse look like the verse, but the file is newer than its book's own note.
-  p.app.vault.getAbstractFileByPath(later).stat.mtime += 36e5;
-  held.set('bs-trans', 'KJV'); show();
-  row('Berean Standard Bible').button(/^Remove$/).click(); await settle(); await answer(true);
-  t.ok(read(linked), 'a line that is only a link was written by the reader');
-  t.ok(read(later), 'a chapter changed after its book was downloaded stays');
-  t.ok(notices.some((m) => /^2 notes in Bible\/BSB were kept/.test(m)), notices.join('|'));
+/* Removing a Bible. File dates prove nothing, so what was downloaded is remembered by a
+   fingerprint of each file, and only files that still match go to the bin. */
+const RUTH = 'Bible/WEB/Ruth/Ruth 1 (WEB).md', HUB = 'Bible/WEB/Ruth/Ruth (WEB).md', PRINTS = 'Bible/search-data/prints-WEB.json';
+const inVerse = (s) => s.replace('words', 'words (I prayed this for Mom on 3 May)');
+const PROMISE = /Chapters you wrote in are kept/, WARNING = /Anything you typed inside the verses goes to the bin as well/;
+async function fetched(files) {
+  const s = await start(files);
+  await s.p.addBible('WEB'); await settle(); notices.length = 0;
+  t.ok(s.read(RUTH) && s.read(HUB), 'World English Bible was downloaded');
+  s.edit = (f, how) => { const was = s.read(f), now = how(was); t.ok(was !== now, 'the sample edit changes ' + f); s.vault._external(f, now); };
+  s.date = (f, ms) => { s.vault.getAbstractFileByPath(f).stat.mtime = ms; };
+  s.remove = async (key = 'WEB') => { const w = s.p.askToRemove(key); w.catch(() => {}); await settle(); const m = await answer(true); await w; return m.contentEl.text; };
+  return s;
+}
+const DAY = 864e5, NOW = 1e12;
+for (const [name, file, how, dates] of [
+  ['words-in-a-verse-five-minutes-after-the-download', RUTH, inVerse, [NOW + 3e5, NOW]],
+  ['words-in-a-verse-when-all-dates-are-equal', RUTH, inVerse, [NOW, NOW]],
+  ['words-in-a-verse-when-the-book-note-was-saved-later', RUTH, inVerse, [NOW, NOW + DAY]],
+  ['words-in-a-verse-a-day-later', RUTH, inVerse, [NOW + DAY, NOW]],
+  ['words-in-the-chapter-title', RUTH, (s) => s.replace('# Ruth 1', '# Ruth 1 preached at camp in June'), [NOW, NOW]],
+  ['a-link-on-the-part-of-line', RUTH, (s) => s.replace(/(Part of .*)/, '$1 · [[My sermon on Ruth]]'), [NOW, NOW]],
+  ['a-web-link-in-a-verse', RUTH, (s) => s.replace('words', 'words [sermon](http://a.b)'), [NOW, NOW]],
+  ['a-line-below-the-verses', RUTH, (s) => s + '\n[[My sermon]]\n', [NOW, NOW]],
+  ['one-letter-less', RUTH, (s) => s.replace('words', 'word'), [NOW, NOW]],
+  ['words-in-the-book-note', HUB, (s) => s.replace('## Chapters', '## Chapters I love'), [NOW, NOW]],
+]) test('kept-when-a-bible-is-removed-' + name, async () => {
+  const s = await fetched();
+  s.edit(file, how); s.date(RUTH, dates[0]); s.date(HUB, dates[1]);
+  const mine = s.read(file), said = await s.remove();
+  t.ok(PROMISE.test(said) && !WARNING.test(said), said);
+  t.eq(s.read(file), mine, 'the reader’s words are still there');
+  t.eq(Object.keys(Object.fromEntries(s.vault._store)).filter((f) => f.startsWith('Bible/WEB/') && f.endsWith('.md')), [file], 'and everything else went');
+  t.ok(!s.read(PRINTS) && s.vault._trashed.includes('Bible/search-data/bd-WEB.json'), 'with the data that came with it');
+  t.ok(notices.some((m) => /^1 note in Bible\/WEB was kept/.test(m)), notices.join('|'));
+});
+test('a-chapter-that-cannot-be-read-is-kept', async () => {
+  const s = await fetched(); s.vault._unreadable.add(RUTH);
+  await s.remove().catch(() => {});          // the page cannot be made again until it can be read
+  t.ok(s.vault._store.has(RUTH) && !s.read(HUB), 'only what was seen to be untouched goes');
+});
+test('an-untouched-downloaded-bible-goes-completely', async () => {
+  const s = await fetched(); s.date(RUTH, NOW + DAY); s.date(HUB, NOW);
+  t.ok(PROMISE.test(await s.remove()), 'with the promise');
+  t.eq(s.vault._trashed, ['Bible/WEB', 'Bible/search-data/bd-WEB.json', PRINTS], 'in one piece, whatever the dates are');
+  t.eq(notices, [], 'and there is nothing to say');
+  await s.p.addBible('WEB'); await settle();
+  t.ok(s.read(RUTH) && s.read(PRINTS), 'and it can be added again');
+});
+/* Bibles from before the fingerprints, or whose record is gone or damaged. */
+for (const [name, spoil] of [
+  ['from-an-older-version', null],
+  ['whose-record-is-missing', (s) => { s.vault._store.delete(PRINTS); s.vault._external('.x', ''); }],
+  ['whose-record-is-cut-short', (s) => s.vault._external(PRINTS, s.read(PRINTS).slice(0, 200))],
+  ['whose-record-is-a-list', (s) => s.vault._external(PRINTS, '[]')],
+  ['whose-record-cannot-be-read', (s) => s.vault._unreadable.add(PRINTS)],
+]) {
+  const old = async () => { if (spoil) { const s = await fetched(); spoil(s); return s; } const s = await fetched(bible('BSB')); return s; };
+  const [key, at] = spoil ? ['WEB', RUTH] : ['BSB', 'Bible/BSB/Ruth/Ruth 1 (BSB).md'], book = at.replace(' 1 (', ' (');
+  test(`a-bible-${name}-is-removed-with-a-plain-warning`, async () => {
+    const s = await old(); s.edit(at, inVerse);
+    const w = s.p.askToRemove(key); await settle();
+    const said = UI.windows[UI.windows.length - 1].contentEl.text;
+    t.ok(WARNING.test(said) && !PROMISE.test(said) && !/Your own notes and highlights are not touched/.test(said), 'before the button: ' + said);
+    t.ok(s.read(at), 'nothing went yet');
+    await answer(false); await w;
+    t.ok(s.read(at) && !s.vault._trashed.length, 'and Keep keeps it all');
+    t.ok(WARNING.test(await s.remove(key)) && !s.read(at) && !s.read(book), 'Remove does what the window said');
+  });
+  test(`a-bible-${name}-still-keeps-what-can-be-seen`, async () => {
+    for (const how of [(x) => x.replace('# Ruth 1', '# Ruth 1 preached at camp'), (x) => x.replace(/(Part of .*)/, '$1 · [[My sermon]]'), (x) => x + '\nMy own thought.\n',
+      (x) => x.replace('words', 'words [sermon](http://a.b)'), (x) => x.replace('words', 'words [[My sermon]]'), (x) => x.replace('chapter: 1', 'chapter: 1\nmood: glad'), (x) => x + '\n**1** a second one ^1\n']) {
+      const s = await old(); s.edit(at, how); const mine = s.read(at);
+      await s.remove(key);
+      t.eq(s.read(at), mine, 'kept'); t.ok(!s.read(book), 'the rest goes');
+    }
+    const s = await old(); s.edit(book, (x) => x + '[[My reading plan]]\n'); await s.remove(key);
+    t.ok(s.read(book) && !s.read(at), 'a book note too');
+  });
+}
+test('a-chapter-found-there-is-ours-only-if-it-is-what-the-download-writes', async () => {
+  const text = (b) => chapter('WEB', b, false), mine = inVerse(text('Ruth')), JOHN = 'Bible/WEB/John/John 1 (WEB).md';
+  const s = await fetched({ [RUTH]: mine, [JOHN]: text('John') });
+  const prints = JSON.parse(s.read(PRINTS));
+  t.eq([!!prints['Ruth/Ruth 1 (WEB).md'], !!prints['John/John 1 (WEB).md'], !!prints['Jude/Jude 1 (WEB).md']], [false, true, true], 'the one written in has no fingerprint');
+  t.eq(s.read(RUTH), mine, 'and was not written over');
+  await s.remove();
+  t.eq(s.read(RUTH), mine, 'so it stays'); t.ok(!s.read(JOHN), 'and the untouched one goes');
+});
+test('a-stopped-download-leaves-a-record-that-the-next-one-goes-on-with', async () => {
+  const s = await start(), at = (b) => `Bible/WEB/${b}/${b} 1 (WEB).md`;
+  const run = s.p.addBible('WEB').catch((e) => e);
+  while (!s.read(at('Joshua'))) await new Promise((r) => setImmediate(r));
+  s.p.stopSetup(); await run; await settle();
+  const first = JSON.parse(s.read(PRINTS) || '{}'), here = T.BOOK_ORDER.filter((b) => s.read(at(b)));
+  t.ok(here.length < 66 && here.slice(0, -1).every((b) => first[`${b}/${b} 1 (WEB).md`]), 'each book that is whole has its fingerprints');
+  s.vault._external(at('Genesis'), inVerse(s.read(at('Genesis'))));
+  asked.length = 0; await s.p.addBible('WEB'); await settle();
+  t.ok(!asked.some((u) => /GEN\/1\.json/.test(u)), 'what has one is not fetched again');
+  const now = JSON.parse(s.read(PRINTS));
+  t.eq([now['Genesis/Genesis 1 (WEB).md'], Object.keys(now).length], [first['Genesis/Genesis 1 (WEB).md'], 132], 'the record is of the download, for every chapter and book');
+  const w = s.p.askToRemove('WEB'); await settle(); await answer(true); await w;
+  t.ok(/prayed/.test(s.read(at('Genesis'))) && !s.read(at('Exodus')), 'so the chapter written in stays');
+});
+test('an-older-version-saving-its-settings-loses-no-record', async () => {
+  const s = await fetched(), was = s.read(PRINTS);
+  const saved = { htmlPath: PAGE, onboarded: true, packs: {}, packTags: {} };       // all that 1.6.1 knows
+  s.p.loadData = async () => saved; await s.p.loadSettings(); await s.p.saveSettings();
+  t.eq(s.read(PRINTS), was, 'it is not in the settings');
+  s.edit(RUTH, inVerse); t.ok(PROMISE.test(await s.remove()) && s.read(RUTH), 'and still protects');
+});
+test('the-record-is-small-and-is-not-read-at-the-start', async () => {
+  const s = await fetched(), read = [];
+  t.ok(s.read(PRINTS).length < 132 * 60, 'about fifty letters for each file: ' + s.read(PRINTS).length);
+  for (const k of ['read', 'cachedRead']) { const own = s.vault[k]; s.vault[k] = (f) => { read.push(f.path); return own(f); }; }
+  await s.p.loadSettings(); s.show(); await settle();
+  t.ok(!read.includes(PRINTS), read.join());
+  t.ok(!T.PAYLOAD_ID || !T.PAYLOAD_ID.test('prints-WEB'), 'and the page cannot ask for it');
 });
 test('an-untouched-bible-goes-in-one-piece', async () => {
   const { show, row, vault } = await start({ ...bible('BSB') });
@@ -271,6 +380,24 @@ test('with-no-bible-at-all-the-next-step-is-setup', async () => {
   t.ok(/No Bible here yet/.test(c.text), c.text);
   await c.button(/^Set up$/).click();
   t.ok(UI.windows[UI.windows.length - 1] instanceof mod.OnboardingWizard, 'which opens');
+});
+test('with-no-whole-bible-the-next-step-is-to-carry-on-with-setup', async () => {
+  const s = await start(); for (const k of [...s.vault._store.keys()]) if (k !== MARKS) s.vault._store.delete(k); s.vault._external('.x', '');
+  const run = s.p.addBible('BSB').catch((e) => e);
+  while (!s.read('Bible/BSB/Joshua/Joshua (BSB).md')) await new Promise((r) => setImmediate(r));
+  s.p.stopSetup(); s.p.settings.setupDownloads = null; await run; await settle();
+  t.ok(!s.read(PAGE) && !s.read('Bible/BSB/John/John 1 (BSB).md'), 'stopped before the first Bible was whole');
+  const c = (await view(s.p)).contentEl;
+  t.ok(!/missing|moved|deleted/.test(c.text) && !c.button(/Put it back/), 'the page was never made: ' + c.text);
+  t.ok(/Your Bible is not finished yet/.test(c.text), c.text);
+  await c.button(/^Carry on with setup$/).click();
+  const w = UI.windows[UI.windows.length - 1];
+  t.ok(w instanceof mod.OnboardingWizard && w.data.downloads.BSB, 'setup opens with that Bible ticked');
+});
+test('a-bible-of-ones-own-is-whole-enough-to-put-the-page-back', async () => {
+  const { p, vault } = await start({ 'Bible/MINE/Ruth/Ruth 1 (MINE).md': '**1** my words ^1\n' });
+  for (const k of [...vault._store.keys()]) if (k === PAGE || k.startsWith('Bible/KJV/')) vault._store.delete(k); vault._external('.x', '');
+  t.ok((await view(p)).contentEl.button(/^Put it back$/), 'nothing more is needed');
 });
 test('a-page-that-cannot-be-read-can-be-tried-again', async () => {
   const { p, vault } = await start(); vault._unreadable.add(PAGE);
