@@ -56,10 +56,9 @@ test('every_old_tab_opens_from_its_new_place', async () => {
     ok(seen($('#explore')), 'and there is a way back');
   }
   go('notes');
-  const tabs = [...document.querySelectorAll('#srctabs [role="tab"]')].filter(seen);
-  eq(tabs.map((b) => b.dataset.s), ['marks', 'bookmarks'], 'both lists of marks');
-  tap(tabs[1]);
-  ok(source === 'bookmarks' && document.body.dataset.place === 'notes', 'bookmarks');
+  eq([...document.querySelectorAll('#showMarks button')].filter(seen).map((b) => b.dataset.marks), ['all', 'notes', 'highlights', 'bookmarks'], 'both lists of marks, as one');
+  tap($('#showMarks [data-marks="bookmarks"]'));
+  ok(source === 'marks' && document.body.dataset.place === 'notes', 'bookmarks');
   go('search');
   ok(source === 'bible' && seen($('#q')), 'the Bible search');
   go('map');
@@ -86,7 +85,7 @@ test('an_old_search_never_hides_notes', async () => {
   go('search');
   await search('shepherd');
   go('notes');
-  await until(() => document.querySelectorAll('#results [data-open="verse"]').length === 2, 'both notes');
+  await until(() => document.querySelectorAll('#results [data-open="verse"]').length === 3, 'every mark');
   eq($('#q').value, '', 'and an empty box');
   await search('born');
   eq(document.querySelectorAll('#results [data-open="verse"]').length, 1, 'the box filters them');
@@ -94,7 +93,7 @@ test('an_old_search_never_hides_notes', async () => {
   selectSource('topics');
   eq($('#q').value, '', 'nor does it follow to Explore');
   go('notes');
-  await until(() => document.querySelectorAll('#results [data-open="verse"]').length === 2, 'both notes again');
+  await until(() => document.querySelectorAll('#results [data-open="verse"]').length === 3, 'every mark again');
   go('search');
   eq($('#q').value, 'shepherd', 'the Bible search keeps its own words');
 });
@@ -673,6 +672,46 @@ test('your_own_notes_are_found_by_the_search', async () => {
   tap(own.querySelector('button'));
   await until(() => !$reader.hidden && $('.study'), 'opens its verse');
   eq([curNav.ch, $('.rv.target').dataset.v], [3, '3'], 'the right one');
+}, both);
+
+/* ── My notes ── */
+test('my_notes_is_one_list_newest_first_with_filters', async () => {
+  const k = (b, c, v) => (b * 256 + c) * 256 + v, day = 864e5, now = Date.now(), noon = new Date(); noon.setHours(12, 0, 0, 0);
+  const both = k(JOHN, 3, 16), hl = k(18, 23, 1), bm = k(7, 1, 16), nt = k(JOHN, 3, 3), old = k(JOHN, 3, 17), gone = k(JOHN, 3, 19);
+  localStorage.setItem('bs-marks', JSON.stringify({ v: 1, sets: [{ id: 's1', name: 'Promises', color: '#e0b34a' }],
+    hl: { [both]: 's1', [hl]: 's1', [old]: 's1' }, bm: { [both]: 1, [bm]: 1 }, nt: { [nt]: { t: 'Born again.\nA second line.', m: +noon - day } } }));
+  await loadMarks();
+  // The device's own copy never brings dates with it; the notes in the vault do.
+  Object.assign(MARKS.changed, { hl: { [both]: now - 9 * day, [hl]: now - 40 * day, [gone]: now }, bm: { [both]: now, [bm]: now - 20 * day } });
+  go('notes');
+  const items = () => [...document.querySelectorAll('#results [data-open="verse"]')], refs = () => items().map((e) => e.querySelector('.mkx-ref').textContent);
+  await until(() => items().length, 'the list');
+  eq(refs(), ['John 3:16', 'John 3:3', 'Ruth 1:16', 'Psalm 23:1', 'John 3:17'], 'each verse once, the newest mark first, the ones without a date last');
+  const item = (n) => items()[n].textContent;
+  ok(/Today/.test(item(0)) && /Promises/.test(item(0)) && /Bookmark/.test(item(0)) && /For God so loved the world|begotten Son/.test(item(0)), 'a verse with two marks says both: ' + item(0));
+  ok(/Yesterday/.test(item(1)) && /Born again\./.test(item(1)) && /Note/.test(item(1)), 'a note, in full: ' + item(1));
+  ok(/\d+ [A-Z][a-z]+/.test(items()[2].querySelector('.mkx-when').textContent), 'older ones have their date');
+  ok(!items()[4].querySelector('.mkx-when').textContent, 'and one that was never dated has none');
+  const show = async (n) => { tap($(`#showMarks [data-marks="${n}"]`)); await sleep(150); return refs(); };
+  eq($('#showMarks').getAttribute('role') + $('#showMarks').getAttribute('aria-label'), 'groupShow', 'the filter has a name');
+  eq(await show('notes'), ['John 3:3'], 'notes');
+  eq(await show('highlights'), ['John 3:16', 'Psalm 23:1', 'John 3:17'], 'highlights, by their own date');
+  eq(await show('bookmarks'), ['John 3:16', 'Ruth 1:16'], 'bookmarks');
+  eq([...document.querySelectorAll('#showMarks [aria-pressed="true"]')].map((b) => b.dataset.marks), ['bookmarks'], 'the one that is on says so');
+  tap(items()[1]);
+  await until(() => !$reader.hidden && $('.study'), 'an entry opens its verse');
+  tap($('.reader-close'));
+  await until(() => items().length === 2, 'and the way back is to the same list');
+  go('home'); go('notes');
+  await until(() => items().length === 5, 'opened from the menu it shows everything again');
+  if (innerWidth < 700) ok($('#showMarks').getBoundingClientRect().width > innerWidth - 60, 'the filter is as wide as the phone');
+}, both);
+test('nothing_marked_yet_says_how_to_begin', async () => {
+  localStorage.setItem('bs-marks', JSON.stringify({ v: 1, sets: [], hl: {}, bm: {}, nt: {} })); await loadMarks();
+  go('notes'); await sleep(100);
+  ok(/tap a verse|click a verse/i.test($('#results').textContent), $('#results').textContent);
+  tap($('#showMarks [data-marks="bookmarks"]')); await sleep(100);
+  ok(/bookmark/i.test($('#results').textContent), 'each filter says its own: ' + $('#results').textContent);
 }, both);
 
 /* The page's own tools, and the host. Runs before any script of the page. */
