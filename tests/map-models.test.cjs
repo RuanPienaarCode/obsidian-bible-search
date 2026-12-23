@@ -144,7 +144,7 @@ test('the-models-need-no-picture-file', shows, { without: ['mi'] });
 test('a-vault-that-still-has-the-older-pictures-shows-the-new-ones', shows);
 test('older-pictures-that-are-not-whole-do-no-harm', shows, { broken: ['mi'] });
 for (const [name, on] of [['without-the-list-of-models-the-map-opens-with-its-pins', { without: ['me'] }], ['a-list-that-is-not-whole-leaves-the-pins', { broken: ['me'] }]]) test(name, async () => {
-  document.getElementById('tab-maps').click(); await until(() => document.querySelector('.at-key'), 'the pins can be reached');
+  document.querySelector('#places [data-place="map"]').click(); await until(() => document.querySelector('.at-key'), 'the pins can be reached');
   await quiet('nothing moves'); eq([!!document.querySelector('.at-key[data-id^="model"]'), errors], [false, []]);
 }, on);
 test('changing-to-the-dark-map-redraws-the-open-panel', async () => {
@@ -156,7 +156,7 @@ test('changing-to-the-dark-map-redraws-the-open-panel', async () => {
 });
 test('leaving-the-map-stops-everything-and-coming-back-starts-it', async () => {
   await nearJerusalem(); await moves('they move');
-  await leaveMap(); await quiet('another tab');
+  await offMap(); await quiet('another place');
   eq([...document.querySelectorAll('.am-live')].concat(window.liveWas).every((c) => !c.width), true);
   await openMap(); await moves('they move again');
 });
@@ -208,8 +208,8 @@ function toolkit() {
   window.hide = (yes) => { Object.defineProperty(document, 'hidden', { configurable: true, value: yes }); document.dispatchEvent(new Event('visibilitychange')); };
   // The map opens in the days Jesus was born, with only the models of those days. A reader leaves that era to see them all.
   window.nearJerusalem = async () => { await openMap(); const era = document.querySelector('.at-era'); if (era && !era.hidden) era.querySelector('[aria-label="Leave this era"]').click(); Atlas.look(31.82, 35.25, 30000); await until(() => Atlas.settled(), 'the map is drawn'); };
-  window.openMap = async () => { atlasFull = true; document.getElementById('tab-maps').click(); await until(() => document.querySelector('.atlas').dataset.models === 'on' && Atlas.settled(), 'the map is ready'); };
-  window.leaveMap = async () => { liveWas = [...document.querySelectorAll('.am-live')]; document.getElementById('tab-bible').click(); await sleep(50); };
+  window.openMap = async () => { document.querySelector('#places [data-place="map"]').click(); await until(() => document.querySelector('.atlas').dataset.models === 'on' && Atlas.settled(), 'the map is ready'); };
+  window.offMap = async () => { liveWas = [...document.querySelectorAll('.am-live')]; document.querySelector('#places [data-place="home"]').click(); await sleep(50); };
   window.bibleSearchLoadData = async (id) => { const r = await fetch('/data/' + id), t = await r.text(); asked.push(id + ':' + (r.ok ? 'ok' : r.status)); if (!r.ok) throw new Error('no ' + id); return t; };
   window.bibleSearchLoadMarks = async () => null; window.bibleSearchSaveMarks = async () => {};
   const hash = window.hash = (d) => { let n = 0, a = 0; for (let i = 0; i < d.length; i++) { n = (Math.imul(n, 31) + d[i]) | 0; if (i % 4 === 3) a += d[i]; } return a ? String(n) : 'empty'; };

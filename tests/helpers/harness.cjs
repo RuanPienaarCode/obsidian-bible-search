@@ -205,7 +205,7 @@ function makeVault(files = {}) {
       if (!stats.has(p)) stats.set(p, { mtime: tick, size: store.get(p).length });
       f.stat = stats.get(p);
       nodes.set(p, f);
-      parent.children.push(f);
+      f.parent = parent; parent.children.push(f);
     }
   }
   rebuild();

@@ -16,6 +16,12 @@
 	min-height: 0;
 }
 
+/* The app's own rule for .view-content is stronger than the class above, and kept
+   its padding: a grey border round the page, on a phone most of all. */
+.workspace-leaf-content .view-content.bible-search-view {
+	padding: 0;
+}
+
 .bible-search-frame {
 	flex: 1 1 auto;
 	width: 100%;
@@ -46,7 +52,7 @@
 	min-height: 44px;   /* a full-size tap target */
 }
 
-/* settings — rebuild command + quick reference */
+/* settings */
 
 /* A declarative setting row whose render() replaced the usual info/control
    split with one full-width block (the rebuild <pre>, a quick-reference
@@ -56,10 +62,6 @@
 	display: block;
 	padding: 0.4em 0 0;
 	border-top: none;
-}
-
-.bible-search-doclead {
-	margin: 0 0 1em;
 }
 
 .bible-search-cmd {
@@ -96,29 +98,191 @@
 	white-space: pre-wrap;
 }
 
-/* onboarding wizard */
-.bible-search-onb-step {
-	margin: 0 0 0.8em;
-	font-size: var(--font-smaller);
+.bible-search-adv { margin-top: 1.2em; }
+.bible-search-adv > summary { min-height: 44px; font-weight: var(--font-semibold); }
+.bible-search-adv-in { padding: 0 0.9em 0.6em; }
+.bible-search-adv > .setting-item { padding-left: 0.9em; padding-right: 0.9em; }
+
+/* a Bible or an extra in the settings: what is there, and what can be done */
+.bible-search-there {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.35em;
 	color: var(--text-muted);
+	font-size: var(--font-ui-small);
+}
+.bible-search-there > span { display: inline-flex; }
+
+.bible-search-seg {
+	display: inline-flex;
+	flex-wrap: wrap;
+	gap: 4px;
+}
+.bible-search-seg button[aria-pressed="true"] {
+	background: var(--interactive-accent);
+	color: var(--text-on-accent);
 }
 
-/* dedicated-vault recommendation callout on the first wizard step */
-.bible-search-onb-rec {
-	margin: 0 0 1em;
-	padding: 0.75em 1em;
-	border-left: 3px solid var(--interactive-accent);
+.bible-search-size {
+	display: inline-flex;
+	align-items: center;
+	gap: 8px;
+}
+.bible-search-size output {
+	min-width: 2ch;
+	text-align: center;
+	font-variant-numeric: tabular-nums;
+}
+.bible-search-size .is-small { font-size: 14px; }
+.bible-search-size .is-large { font-size: 20px; }
+.is-mobile .bible-search-seg button,
+.is-mobile .bible-search-size button {
+	min-width: 44px;
+	min-height: 44px;
+}
+/* On a phone Obsidian stacks a row and stretches its buttons. A name with one short button
+   reads better side by side; what does not fit goes under the name, not off the screen. */
+.is-phone .bible-search-settings.vertical-tab-content .setting-item:not(.setting-item-heading):not(.bible-search-block-row) {
+	flex-direction: row;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px 12px;
+}
+.is-phone .bible-search-settings.vertical-tab-content .setting-item .setting-item-info { flex: 1 1 150px; min-width: 0; }
+.is-phone .bible-search-settings.vertical-tab-content .setting-item:not(.setting-item-heading):not(.bible-search-block-row) .setting-item-control {
+	flex: 0 1 auto;
+	flex-wrap: wrap;
+	width: auto;
+	max-width: 100%;
+}
+.is-phone .modal .bible-search-settings.vertical-tab-content .setting-item-control button:not(.clickable-icon) { width: auto; min-height: 44px; }
+.is-phone .modal .bible-search-settings.vertical-tab-content .setting-item-control input[type="text"] { min-width: 240px; }
+
+/* first setup */
+.modal.bible-search-setup {
+	width: 560px;
+	max-width: 100%;
+	padding: 0;
+}
+.bible-search-setup .modal-content {
+	display: flex;
+	flex-direction: column;
+	min-height: 0;
+	max-height: min(700px, 84vh);
+	margin: 0;
+	padding: 0;
+	overflow: hidden;
+}
+.bible-search-setup-body {
+	flex: 1 1 auto;
+	min-height: 0;
+	padding: 26px 28px;
+	overflow-y: auto;
+}
+.bible-search-setup-body h2 {
+	margin: 0 1.4em 0.3em 0;
+	font-size: 1.5em;
+	line-height: 1.2;
+}
+.bible-search-setup-foot {
+	display: flex;
+	flex: none;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	padding: 14px 28px;
+	border-top: 1px solid var(--background-modifier-border);
+}
+.bible-search-setup-foot span { color: var(--text-muted); }
+.bible-search-setup button:not(.modal-close-button) { min-height: 44px; padding: 0 18px; }
+.bible-search-mut,
+.bible-search-small { color: var(--text-muted); }
+.bible-search-small { font-size: var(--font-ui-small); }
+.bible-search-problem { color: var(--text-error); }
+.bible-search-problem:empty { display: none; }
+
+.bible-search-check {
+	display: flex;
+	align-items: center;
+	gap: 14px;
+	min-height: 58px;
+	padding: 10px 0;
+	border-top: 1px solid var(--background-modifier-border);
+}
+label.bible-search-check { cursor: pointer; }
+.bible-search-check input[type="checkbox"] {
+	flex: none;
+	width: 20px;
+	height: 20px;
+	margin: 0;
+}
+.bible-search-check-text { flex: 1; min-width: 0; }
+.bible-search-check-text b,
+.bible-search-check-text small { display: block; }
+.bible-search-check-text b { font-weight: var(--font-semibold); }
+.bible-search-check-text small { color: var(--text-muted); font-size: var(--font-ui-small); }
+.bible-search-check em {
+	color: var(--text-muted);
+	font-style: normal;
+	font-variant-numeric: tabular-nums;
+}
+.bible-search-check.is-there { padding-left: 34px; }
+
+.bible-search-bar {
+	height: 8px;
+	margin: 18px 0;
+	overflow: hidden;
 	border-radius: 4px;
-	background: var(--background-secondary);
-	font-size: var(--font-smaller);
-	line-height: 1.5;
+	background: var(--background-modifier-border);
+}
+.bible-search-bar > div {
+	height: 100%;
+	border-radius: 4px;
+	background: var(--interactive-accent);
+	transform: scaleX(0);
+	transform-origin: 0 0;
+}
+.bible-search-prog {
+	display: flex;
+	justify-content: space-between;
+	gap: 12px;
+	padding: 9px 0;
+	border-top: 1px solid var(--background-modifier-border);
+}
+.bible-search-prog span + span { color: var(--text-muted); text-align: right; }
+.bible-search-sr {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	margin: -1px;
+	overflow: hidden;
+	clip: rect(0 0 0 0);
+	white-space: nowrap;
 }
 
-.bible-search-error {
-	max-width: 32em;
-	margin: 3em auto;
-	padding: 1.5em;
-	border: 1px solid var(--background-modifier-border);
-	border-radius: var(--radius-m);
-	color: var(--text-muted);
+/* ready, failed, missing: a sign, what it is, and what to do */
+.bible-search-state { max-width: 32em; margin: 0 auto; padding: 1.5em 0; text-align: center; }
+.bible-search-state.is-page { padding: 4em 1.5em; }
+.bible-search-state-icon { color: var(--text-accent); }
+.bible-search-state-icon .svg-icon { width: 34px; height: 34px; }
+.bible-search-state h2 { margin: 0.4em 0 0.3em; font-size: 1.5em; line-height: 1.2; }
+.bible-search-state p { color: var(--text-muted); }
+.bible-search-state .bible-search-ref { margin-top: 1.6em; text-align: left; }
+.bible-search-state .bible-search-ref pre { word-break: break-word; }
+.bible-search-acts {
+	display: flex;
+	flex-wrap: wrap;
+	justify-content: center;
+	gap: 10px;
+	margin-top: 1.2em;
 }
+.bible-search-acts button { min-height: 44px; padding: 0 18px; }
+
+/* on a phone the setup is a sheet at the bottom, above the home bar */
+.is-phone .modal.bible-search-setup {
+	width: 100%;
+	margin-top: auto;
+	border-radius: 18px 18px 0 0;
+}
+.is-phone .bible-search-setup-body { padding: 22px 18px; }
+.is-phone .bible-search-setup-foot { padding: 12px 18px calc(12px + env(safe-area-inset-bottom)); }

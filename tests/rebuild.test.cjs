@@ -152,15 +152,13 @@ test('wizard-refuses-a-file-that-is-not-a-page', async () => {
   const w = new mod.OnboardingWizard({ vault }, { settings: { htmlPath: PAGE, layers: {} } });
   w.app = { vault };
   w.renderStep = () => {};
-  w.stepIdx = w.steps().indexOf('locate');
   w.data.htmlPath = 'Holiday.html';
-  notices.length = 0;
   await w.next();
-  t.eq(w.steps()[w.stepIdx], 'locate', 'stays on the step');
-  t.ok(/Holiday\.html/.test(notices.join()), 'and says why');
+  t.eq(w.stepIdx, 0, 'stays on the step');
+  t.ok(/Holiday\.html/.test(w.problem), 'and says why');
   w.data.htmlPath = 'Ours.html';
   await w.next();
-  t.eq([w.mode, w.steps()[w.stepIdx]], ['connect', 'existing'], 'a real page connects');
+  t.eq([w.mode, w.stepIdx, w.problem], ['connect', 1, ''], 'a real page is used');
 });
 
 H.runCases(cases).then(() => t.done('A rebuild replaces only its own files and shows the result'));

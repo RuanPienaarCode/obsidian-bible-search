@@ -36,7 +36,7 @@ test('a-map-file-that-is-missing-is-called-by-its-own-name', async () => {
   const win = await page({}), said = new Set();
   for (const id of PACKS) {
     let m = ''; try { await win.bibleSearchLoadData(id); } catch (e) { m = e.message; }
-    t.ok(/map/i.test(m) && !/Commentary/.test(m), `${id}: ${m}`); said.add(m.split(' not ')[0]);
+    t.ok(/map/i.test(m) && !/Commentary/.test(m), `${id}: ${m}`); said.add(m.split(' could not ')[0]);
   }
   t.eq(said.size, PACKS.length, [...said].join());
 });

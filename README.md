@@ -1,9 +1,12 @@
 # Bible Search
 
-Full-text Bible search and reading in a pane inside your vault. Local, free, no account.
+Read the Bible, search it, and keep your notes on it, in a pane inside your vault. It works
+offline, it is free, and there is no account.
+
+![John 3 with a verse open: highlight colours, a bookmark, and a note beside the text](https://raw.githubusercontent.com/RuanPienaarCode/obsidian-bible-search/main/images/read.png)
 
 **Install:** Settings → Community plugins → Browse → "Bible Search" → Install → Enable.
-A setup wizard does the rest.
+Then press the book icon in the ribbon.
 
 ---
 
@@ -11,66 +14,85 @@ A setup wizard does the rest.
 
 | | |
 | --- | --- |
-| **Search** | Full-text search across every verse. Results link back to the note. |
-| **Reader** | Read by chapter. Open a verse to see its cross-references, the places it names, and the Hebrew or Greek behind the English. |
-| **Highlights and notes** | Highlight, bookmark and annotate any verse. Stored per verse, so they survive a rebuild or a change of translation. |
-| **Timeline** | Bible and church history on a single timeline. |
-| **Translations** | Two dozen English translations compared by approach, date and reading level. |
-| **Setup wizard** | Downloads the text and builds the page on first run. No terminal needed. |
-| **Local** | No account, no cloud, no telemetry. Text lands in your vault as notes. |
-| **Desktop and mobile** | Obsidian 1.4.0 and later. Follows your theme. |
-| **Resumable** | Interrupted downloads pick up where they stopped. |
+| **Home** | Carry on where you stopped, see your latest notes, or pick a book. |
+| **Read** | Chapter by chapter, with your choice of text size, width and colours. Tap a verse to highlight it, bookmark it, write a note, copy it or compare it with your other Bibles. |
+| **Search** | Type a verse, a few words, or roughly what you remember. When no verse has every word, the nearest ones are shown. |
+| **My notes** | Every note, highlight and bookmark in one list, by verse, word, book or colour. |
+| **Map** | Where a chapter happened, with journeys, eras and empires. |
+| **Explore** | The dictionary, prayers, church history, a timeline, translations compared, and study notes from your own vault. |
 
-### Optional extras
+Your Bibles are saved in your vault as ordinary notes, one for each chapter, so you can link to
+them. Desktop and mobile, Obsidian 1.4.0 and later. It follows your light or dark theme, and
+works by keyboard alone.
 
-The wizard offers these at the end. Take all, some or none. Anything you skip does not
-appear, and you can add it later by running the wizard again: it rebuilds the page when
-you connect. When a newer version of an extra is out, the wizard offers **Update pack**.
-
-| | |
-| --- | --- |
-| **Dictionary** | The Hebrew and Greek words behind the English, linked from the verse you are reading. |
-| **Maps** | The places a passage names, the journeys, the tribal allotments, the spread of the early church, and a set of antique map plates. Pan and zoom. |
-| **Church History** | The branches of the church and how they separated, as a tree. |
-| **On This Day** | Events that fall on today's date. |
-| **Prayers** | A collection of prayers, written into your vault as notes. |
-
-### From your own notes
-
-Study material already in your vault joins the search and gets its own tab: `Topics/`,
-`FAQ/`, `Bible History/` and `Teaching/` articles. Each appears only when it has content.
-Commentary works the same way if your vault has it. The
-[starter vault](https://github.com/RuanPienaarCode/scripture-vault) comes with the layout
-already set up.
+![On a phone: Home, a search, and My notes](https://raw.githubusercontent.com/RuanPienaarCode/obsidian-bible-search/main/images/phone.png)
 
 ## Setup
 
-The wizard asks two questions:
+The first time you open it, setup asks two things. Nothing is downloaded until you press
+Download, and the size is on the button.
 
-- **Where does the search page live?** Default: `Bible Search.html` at the vault root.
-- **Which translations?** KJV and BSB by default, WEB optional. All public domain
-  (the KJV except in the UK).
+**Which translations?** The Berean Standard Bible and the King James Version are ticked, and
+the World English Bible is there if you want it. Each is about 9 MB. All are public domain
+(the KJV except in the UK).
 
-A few minutes per translation, then it builds and opens. If you are already set up on
-another device, it adopts the existing page without rebuilding. Run the wizard again at
-any time to add another translation or an extra.
+**Which extras?** The dictionary, maps and prayers are ticked. You can start reading as soon as
+the first Bible is ready, while the rest arrives. With the choices as they are, it is about
+23 MB in all.
+
+If the connection drops, setup says so, and **Try again** carries on from where it stopped. If you
+close Obsidian, it carries on the next time you open it.
+
+Already have a Bible page, or your own Bible notes? Both are under **Advanced** on the first
+step.
+
+### Extras
+
+Add or remove each one where you use it (Explore, Map, Look up, or Compare for another Bible), or
+in the settings. Removing one asks first, and never touches your highlights or the notes you made on
+the page.
+
+Removing a Bible keeps every chapter that is not exactly as it was downloaded, so anything you wrote
+in one stays. For that, Bible Search remembers a fingerprint of each chapter as it is downloaded, in
+`Bible/search-data/prints-<BIBLE>.json`. A Bible you downloaded with version 1.6.1 or older has no
+fingerprints. Then chapters with a line, a link or a title of your own are still kept, but **words
+you typed inside a verse go to the bin with the Bible**. The window says so before you choose.
+
+| | | |
+| --- | --- | --- |
+| **Dictionary** | Look up the Hebrew and Greek words behind an English word. 14,197 entries. | 3.1 MB |
+| **Maps** | The places in a chapter, journeys, tribes, eras and empires. | 1.7 MB |
+| **Period maps** | Ten plates from an atlas of 1911, inside the map. | 5.7 MB |
+| **Church history** | The branches of the church and how they separated, as a tree. | 0.2 MB |
+| **On this day** | A church calendar with entries for 114 days of the year. | 0.1 MB |
+| **Prayers** | 80 prayers, written into your vault as notes. | 0.1 MB |
+
+![The map, opened at the birth of Jesus](https://raw.githubusercontent.com/RuanPienaarCode/obsidian-bible-search/main/images/map.png)
+
+### From your own notes
+
+Notes in `Topics/`, `FAQ/`, `Bible History/` and `Teaching/` join the page and appear under
+Explore. Each shows only when it has something in it. Commentary works the same way if your
+vault has it. After you change them, press **Refresh** in the settings.
 
 ## Updating
 
-Updating the plugin does not change the search page by itself. When the page or an extra
+Updating the plugin does not change the Bible page by itself. When the page or an extra
 is older than the plugin, a bar above the page says so, with one **Update** button. Nothing
-is downloaded or rebuilt until you press it. If the update fails, or you are offline, the
+is downloaded or made again until you press it. If the update fails, or you are offline, the
 page you have keeps working.
 
-What you have changed is kept, and you are told: a search template you edited, a prayer
-you rewrote, a prayer you deleted. An extra whose file was changed is replaced only from the
-wizard, after a warning.
+What you have changed is kept, and you are told: a page file you edited, a prayer
+you rewrote, a prayer you deleted. An extra whose file was changed is replaced only when you
+ask for it in the settings, after a warning.
 
 ## Commands
 
-- `Bible Search: Open search` — or click the book icon in the ribbon
-- `Bible Search: Rebuild search index` — after editing vault content
-- `Bible Search: Run setup wizard` — add translations, move the page
+- **Open Bible**: the same as the book icon in the ribbon
+- **Set up or add Bibles and extras**
+- **Refresh the Bible page**: after you change your own notes
+
+These had other names before. The hotkeys you gave them still work.
 
 ## Syncing highlights and notes
 
@@ -134,7 +156,7 @@ Good to know:
 Two supported ways in. Both open the passage in the reader, and both read the reference
 exactly as the search box does: `John 15:5`, `1 Cor 13:4-7`, `john 3 16`, `Ps 23`,
 `Song of Solomon 2:4`. It opens in the translation the page is showing, at the first verse
-named, with that verse's study card open. A bare chapter opens at its top.
+named, with that verse's card open. A bare chapter opens at its top.
 
 **A link**, in a note, a browser or another app:
 
@@ -163,7 +185,7 @@ if (bs && bs.api && bs.api.openPassage) {
 | | |
 | --- | --- |
 | `api.version` | `1`. Moves only if `openPassage` changes in a way that breaks a caller. |
-| `api.openPassage(ref)` | Returns a promise. `true` once the reader has opened at the reference. `false`, with nothing opened, when this vault has no search page yet: your cue to fall back. Rejects with an `Error` worded for the reader when the page is there but can't open the reference; the view stays open. A `ref` that isn't a non-empty string rejects with a `TypeError` before anything opens. |
+| `api.openPassage(ref)` | Returns a promise. `true` once the reader has opened at the reference. `false`, with nothing opened, when this vault has no Bible page yet: your cue to fall back. Rejects with an `Error` worded for the reader when the page is there but can't open the reference; the view stays open. A `ref` that isn't a non-empty string rejects with a `TypeError` before anything opens. |
 
 Look the plugin up on each use rather than keeping `api`. After Bible Search is disabled
 or reloaded, an `api` kept from before answers `false`. When the reader opens but has no
@@ -172,17 +194,18 @@ syncing), it says so itself, and `openPassage` has still done its job.
 
 ## Network
 
-Two hosts, only during setup, an update you start or a rebuild. Never on a schedule.
+Two hosts, and only for something you started: setup, adding a Bible or an extra, an update,
+or a refresh. Never on a schedule.
 
 - `bible.helloao.org` — your chosen translations (Free Use Bible API)
-- `raw.githubusercontent.com` — the page template, plus whichever optional extras you
-  picked (dictionary, maps, church history, on this day, prayers)
+- `raw.githubusercontent.com` — the file the page is made from, and the extras you
+  choose
 
-The template is the search page's own HTML and JavaScript. Each plugin release pins
-one tagged version of it, and an update or a rebuild fetches it again only when a plugin
-update has moved that pin. A template you have edited yourself is kept, never overwritten.
+The page file is the Bible page's own HTML and JavaScript (`Bible/bible-search-template.html`).
+Each plugin release names one version of it, and it is fetched again only when a plugin update
+has moved to a newer one. One you have edited yourself is kept, never overwritten.
 
-Every file fetched from `raw.githubusercontent.com` (the template and each extra) is
+Every file fetched from `raw.githubusercontent.com` (the page file and each extra) is
 checked against the SHA-256 recorded in the plugin release. A file that doesn't match
 is refused and nothing is written.
 
@@ -197,11 +220,16 @@ by themselves the next time Obsidian starts. Finished files are kept.
 text from [Open Scriptures](https://github.com/openscriptures/strongs).
 
 **Not offered:** ESV, NLT, AMP and other modern versions. These licence *passage*
-quotation, not whole-Bible storage. If you hold the rights yourself, the in-app guide
-shows the note format for importing one.
+quotation, not whole-Bible storage. If you hold the rights yourself, the
+[note format](https://github.com/RuanPienaarCode/scripture-vault/blob/main/Bible/README.md)
+shows how to add one: its chapters go in a folder of their own under `Bible/`.
 
-> **Note:** a built search page embeds the full Bible text. Do not share yours if your
-> vault contains copyrighted translations. Have each person run the wizard instead.
+**Maps:** places and how sure each one is from [OpenBible.info](https://www.openbible.info/geo/),
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The other sources are listed on the
+map itself, under More.
+
+> **Note:** the Bibles and notes in your vault may be under copyright. Check before you share
+> the vault or the page. The public domain Bibles here are free to download for anyone.
 
 ## Support
 

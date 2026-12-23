@@ -51,7 +51,7 @@ const FACTS = [
   ['self-rule of the Orthodox Church in America', branch('oca'), [/Constantinople does not recogni[sz]e/], []],
 
   ['KJV in the wizard list', between(main, 'trans: "KJV"', 'trans: "BSB"'), [UK, /letters patent/], []],
-  ['KJV on the wizard download page', between(main, '"Add another Bible?"', 'no " +'), [UK, /letters patent/], [/free to store/]],
+  ['KJV on the setup window, which says it in the words above', between(main, 'class OnboardingWizard', 'renderAdvanced(c) {'), [/trans === "KJV"\)\.rights/], [/free to store/]],
   ['KJV in the setup checklist', between(main, 'is the anchor — it owns', '```').concat(main.split('is the anchor — it owns')[0].slice(-120)), [UK, /letters patent/], [/legal to store/]],
   ['KJV in the plugin README, setup', between(plugin('README.md'), '**Which translations?**', '\n\n'), [UK], []],
   ['KJV in the plugin README, licensing', between(plugin('README.md'), '**Offered:**', '\n\n'), [UK, /letters patent/], []],

@@ -46,11 +46,12 @@ test('phrases-in-any-quotes', async () => {
   eq([...document.querySelectorAll('#results mark')].map((m) => m.textContent), ['born again', 'Spirit'], 'both are highlighted');
 });
 test('notes-and-words-find-apostrophes', async () => {
-  const at = (id) => { document.getElementById(id).click(); };
-  at('tab-topics');
+  document.querySelector('#places [data-place="explore"]').click();
+  document.querySelector('[data-exp="topics"]').click();
   for (const q of ["shepherd's", 'shepherd’s', '“shepherd’s crook”']) { await search(q); ok(/Shepherding/.test($('#results').textContent), 'topics: ' + q); }
   ok($('#results mark'), 'highlighted');
-  at('tab-words');
+  document.querySelector('#places [data-place="explore"]').click();
+  document.querySelector('[data-exp="words"]').click();
   for (const q of ["ram's", 'ram’s']) { await search(q); ok(/shofar/.test($('#results').textContent), 'words: ' + q); }
 });
 test('commentary-finds-quoted-words', () => {
@@ -125,9 +126,11 @@ for (const [size, name] of [[phone, 'phone'], [tablet, 'tablet']]) {
       const top = verse.getBoundingClientRect().top;
       tap(verse);
       await until(() => $('.study') && !/Loading/.test($('.study').textContent), 'the card opens');
-      await sleep(50);
+      await sleep(350);                          // it slides in
       ok(inView(verse), `verse ${v} is in view: ${Math.round(verse.getBoundingClientRect().top)}, below ${Math.round($('.reader-head').getBoundingClientRect().bottom)}`);
-      ok(verse.nextElementSibling === $('.study'), 'with its card right under it');
+      const card = $('.study').getBoundingClientRect();
+      ok(Math.abs(card.bottom - innerHeight) < 1, 'its card is a sheet at the bottom');
+      ok(verse.getBoundingClientRect().bottom <= card.top + 1, `which does not cover the verse: ${Math.round(verse.getBoundingClientRect().bottom)}, the sheet at ${Math.round(card.top)}`);
       ok($('.study').getBoundingClientRect().top < innerHeight - 40, 'which shows');
       ok(verse.getBoundingClientRect().top <= top + 1, 'and the verse was not pushed down');
       eq(document.querySelectorAll('.study').length, 1, 'one card');
@@ -170,9 +173,10 @@ test('phone-second-verse-above-a-tall-card-does-not-jump', async () => {
 test('phone-arriving-at-a-verse-shows-its-card', async () => {
   await openVerse('KJV', JOHN, 3, 16);
   await until(() => $('.study') && !/Loading/.test($('.study').textContent), 'the card opens');
-  await sleep(100);
-  const head = $('.reader-head').getBoundingClientRect().bottom, top = $('.rv[data-v="16"]').getBoundingClientRect().top;
-  ok(inView($('.rv[data-v="16"]')) && top - head < 60, `the verse is at the top, so the card has the room: ${Math.round(top)}, below ${Math.round(head)}`);
+  await sleep(350);
+  const verse = $('.rv[data-v="16"]').getBoundingClientRect(), card = $('.study').getBoundingClientRect();
+  ok(inView($('.rv[data-v="16"]')) && verse.bottom <= card.top + 1, `the verse is above its sheet: ${Math.round(verse.bottom)}, the sheet at ${Math.round(card.top)}`);
+  ok(card.height > 200 && card.bottom <= innerHeight + 1, 'and the sheet has room');
 }, phone);
 test('phone-escape-and-paging', async () => {
   await openVerse('KJV', JOHN, 3, 16);
@@ -203,14 +207,15 @@ test('turning-the-tablet-keeps-the-note-being-written', async () => {
   box.focus(); box.value = 'half a tho'; box.dispatchEvent(new Event('input', { bubbles: true }));
   box.setSelectionRange(4, 6);
   await resize(1280, 800);
-  await until(() => $('.study').parentNode === $('#reader'), 'wide: the card moves beside the chapter');
+  const beside = () => $('.study').getBoundingClientRect().left >= $('.reader-body').getBoundingClientRect().right - 1;
+  await until(beside, 'wide: the card is beside the chapter');
   eq([$('.mk-note') === box, document.activeElement === box, box.value, box.selectionStart, box.selectionEnd], [true, true, 'half a tho', 4, 6], 'the same field, the words and the cursor');
   box.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
   await resize(820, 1180);
   await sleep(100);
-  ok($('.study').parentNode === $('#reader'), 'while an input method is composing it is not moved');
+  eq([$('.mk-note') === box, document.activeElement === box, box.value], [true, true, 'half a tho'], 'an input method that is composing keeps its field');
   box.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }));
-  await until(() => $('.rv[data-v="16"]').nextElementSibling === $('.study'), 'narrow: back under its verse');
+  await until(() => !beside() && Math.abs($('.study').getBoundingClientRect().bottom - innerHeight) < 1, 'narrow: a sheet at the bottom');
   eq([$('.mk-note') === box, document.activeElement === box, box.value], [true, true, 'half a tho'], 'still the same field');
 }, tablet);
 
