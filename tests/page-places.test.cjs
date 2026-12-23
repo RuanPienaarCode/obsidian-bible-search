@@ -707,6 +707,61 @@ test('your_own_notes_are_found_by_the_search', async () => {
 }, both);
 
 /* ── My notes ── */
+test('a_card_that_fills_late_does_not_cover_its_verse', async () => {
+  renderStudyBody = async (box) => { box.innerHTML = '<p>Loading…</p>'; await sleep(300); box.innerHTML = '<div style="height:700px">Late</div>'; };
+  await openVerse('KJV', JOHN, 3, 16);
+  await sleep(700);
+  const verse = $('.rv.studying').getBoundingClientRect(), sheet = $('.study').getBoundingClientRect();
+  ok(sheet.height > 300, 'the sheet has grown: ' + sheet.height);
+  ok(verse.bottom <= sheet.top + 1, `the verse is still above it: ${verse.bottom} against ${sheet.top}`);
+}, { sizes: [phone] });
+test('two_verses_wanted_from_one_bible_both_arrive', async () => {
+  setReadTrans('KJV');
+  await openVerse('KJV', JOHN, 3, 16);
+  const real = window.bibleSearchLoadData;
+  window.bibleSearchLoadData = async (id) => { await sleep(80); return real(id); };
+  const got = await Promise.all([verseIn('BSB', JOHN, 3, 16), verseIn('BSB', 7, 1, 16), verseIn('BSB', JOHN, 3, 17)].map((p) => p.catch((e) => 'failed: ' + e.message)));
+  ok(got.every((x) => x && !/^failed/.test(x)), JSON.stringify(got));
+});
+test('enter_on_a_reference_does_not_follow_someone_who_has_left', async () => {
+  go('search');
+  await search('John 3:16');
+  const real = run; run = async () => { await sleep(200); };
+  $('#q').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+  await sleep(30);
+  go('home');
+  await sleep(500);
+  run = real;
+  ok($reader.hidden && seen($('#home')), 'Home stays');
+}, both);
+test('the_dictionary_opened_from_a_verse_leads_back_to_it', async () => {
+  go('search');
+  await openVerse('KJV', JOHN, 3, 16);
+  await until(() => $('.study [data-sub="words"]'), 'the card');
+  tap($('.study [data-sub="words"]'));
+  const all = await (async () => { await sleep(300); return document.createElement('button'); })();
+  all.dataset.dict = 'love'; $('.study-body').append(all);
+  tap(all);
+  await until(() => $reader.hidden && source === 'words', 'the dictionary');
+  ok(/John 3/.test($('#toolBack').textContent), 'the way back is named: ' + $('#toolBack').textContent);
+  tap($('#toolBack'));
+  await until(() => !$reader.hidden && $('.study'), 'the chapter and its card');
+  eq([$('.reader .ct').textContent, $('.rv.studying').dataset.v], ['John 3', '16'], 'at the same verse');
+  tap($('.study-close')); closeReader();
+  eq(document.body.dataset.place, 'search', 'and behind it what was there before');
+  go('explore'); selectSource('words', true);
+  ok(/Explore/.test($('#toolBack').textContent), 'from Explore it goes back to Explore');
+}, both);
+test('the_tab_of_the_card_that_is_on_can_be_seen', async () => {
+  const real = studyTabsFor;
+  studyTabsFor = (bi) => real(bi).slice(0, 1).concat([['a1', 'A long tab'], ['a2', 'Another long tab'], ['a3', 'One more long tab'], ['a4', 'The last tab']]);
+  renderStudyBody = async (box) => { box.textContent = 'x'; };
+  studyTab = 'a4';
+  await openVerse('KJV', JOHN, 3, 16);
+  await sleep(400);
+  const on = $('.study-tabs [aria-selected="true"]').getBoundingClientRect(), strip = $('.study-tabs').getBoundingClientRect();
+  ok(on.right <= strip.right + 1 && on.left >= strip.left - 1, `${on.left} to ${on.right} within ${strip.left} to ${strip.right}`);
+}, { sizes: [phone] });
 test('my_notes_is_one_list_newest_first_with_filters', async () => {
   const k = (b, c, v) => (b * 256 + c) * 256 + v, day = 864e5, now = Date.now(), noon = new Date(); noon.setHours(12, 0, 0, 0);
   const both = k(JOHN, 3, 16), hl = k(18, 23, 1), bm = k(7, 1, 16), nt = k(JOHN, 3, 3), old = k(JOHN, 3, 17), gone = k(JOHN, 3, 19);
