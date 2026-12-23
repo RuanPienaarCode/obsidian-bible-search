@@ -3,17 +3,13 @@
    downloads ran on for the rest of the translation, wrote notes, built the page
    and announced success. */
 const H = require('./helpers/harness.cjs');
+const UI = require('./helpers/ui.cjs');
 let requests = 0, onRequest = () => {};
 const notices = [];
 const bytes = (body) => new Uint8Array(new TextEncoder().encode(JSON.stringify(body)));
 const BOOKS = ['Genesis', 'Exodus', 'Ruth'];
-class Setting { constructor() { return new Proxy(this, { get: (o, k) => k in o ? o[k] : () => o }); } }
-class Modal { constructor(app) { this.app = app; this.titleEl = { setText() {} }; this.contentEl = el(); } open() {} close() { this.closed = true; } }
-const el = () => ({ empty() {}, setText(m) { this.text = m; }, createEl: () => el(), createDiv: () => el() });
-class ConfirmationModal { setTitle() {} setContent() {} addCancelButton() {} open() {}
-  addButton(fn) { fn({ setButtonText() { return this; }, setDestructive() { return this; }, setCta() { return this; }, onClick(f) { ConfirmationModal.press = f; return this; } }); } }
 H.stubObsidian({
-  Modal, Setting, ConfirmationModal,
+  ...UI,
   Notice: class { constructor(m) { this.m = String(m); notices.push(this); } setMessage(m) { this.m = m; } hide() { this.hidden = true; } },
   requestUrl: async ({ url }) => {
     requests++;
@@ -46,7 +42,7 @@ const cancel = (p) => {
   const tab = new mod.BibleSearchSettingTab(p.app, p);
   tab.app = p.app; tab.plugin = p; tab.rerender = () => {};
   tab.confirmCancelSetup();
-  return ConfirmationModal.press();
+  return UI.windows.pop().contentEl.all.filter((e) => e.tag === 'button').pop().click();
 };
 // Four chapters download side by side, so up to three more answers may already be on their way.
 const IN_FLIGHT = 4;
@@ -75,7 +71,7 @@ for (const [how, act] of [['cancel', cancel], ['disable', (p) => p.onunload()]])
     w.plugin = p;
     let written;
     stopAt(10, () => { act(p); written = vault._writes.length; });
-    await w.runDownloads(T.computePending(p.app, { KJV: true }));
+    await w.runDownloads();
     t.ok(requests <= 10 + IN_FLIGHT, `requests stop (${requests})`);
     t.eq(vault._writes.length, written, 'no file is written after it');
     t.ok(!p.opened, 'no view is opened');
@@ -158,34 +154,31 @@ test('tapping-next-twice-moves-one-step', async () => {
   const { p } = setUp();
   const w = new mod.OnboardingWizard(p.app, p);
   w.plugin = p; w.renderStep = () => {};
-  w.stepIdx = w.steps().indexOf('locate');
-  const from = w.stepIdx;
+  let applied = 0; w.apply = async () => { applied++; };
   await Promise.all([w.next(), w.next()]);
-  t.eq(w.stepIdx, from + 1, 'the step after the page path is not skipped');
+  t.eq([w.stepIdx, applied], [1, 0], 'the second step is not skipped');
   await w.next();
-  t.eq(w.stepIdx, from + 2, 'and Next works again');
+  t.eq(applied, 1, 'and the button works again');
 });
 
 test('back-wins-over-a-next-still-checking', async () => {
   const { p } = setUp();
   const w = new mod.OnboardingWizard(p.app, p);
   w.plugin = p; w.renderStep = () => {};
-  const from = w.stepIdx = w.steps().indexOf('locate');
   const next = w.next();
-  w.stepIdx--;
+  w.stepIdx = -1;
   await next;
-  t.eq(w.stepIdx, from - 1, 'the reader stays where Back went');
+  t.eq(w.stepIdx, -1, 'the reader stays where Back went');
 });
 
 test('a-stopped-pack-is-not-reported-as-a-failure', async () => {
   const { p } = setUp();
-  const w = new mod.OnboardingWizard(p.app, p);
-  w.plugin = p; w.renderStep = () => {};
+  const tab = new mod.BibleSearchSettingTab(p.app, p);
   const button = { setButtonText() { return button; }, setDisabled() { return button; } };
   for (const e of [Object.assign(new Error('Setup was stopped.'), { stopped: true }), new Error('offline')]) {
     notices.length = 0;
-    w.packFailed(e, button, 'Download pack');
-    t.eq(notices.map((n) => n.m), e.stopped ? [] : ['offline'], 'only a real failure is shown');
+    tab.packFailed(e, button, 'Download');
+    t.eq(notices.map((n) => n.m), e.stopped ? [] : ['No internet connection. Check your connection, then try again.'], 'only a real failure is shown');
   }
 });
 

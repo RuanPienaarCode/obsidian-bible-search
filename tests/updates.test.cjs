@@ -15,7 +15,7 @@ let offline = false, served = {};
 // Elements and settings that remember what was put in them.
 const el = (tag, o = {}) => {
   const e = { tag, cls: o.cls, text: o.text || '', kids: [], on: {}, style: {}, attr: o.attr,
-    empty() { this.kids = []; }, addClass() {}, setText(m) { this.text = m; }, appendText(m) { this.text += m; },
+    empty() { this.kids = []; }, addClass() {}, setAttribute() {}, setText(m) { this.text = m; }, appendText(m) { this.text += m; },
     createEl(t, opts) { const k = el(t, opts); this.kids.push(k); return k; },
     createDiv(opts) { return this.createEl('div', opts); },
     prepend(k) { this.kids = [k, ...this.kids.filter((x) => x !== k)]; },
@@ -32,7 +32,8 @@ class Control {
   setPlaceholder() { return this; } onClick(f) { this.click = f; return this; } onChange(f) { this.change = f; return this; }
 }
 class Setting {
-  constructor() { this.buttons = []; settings.push(this); }
+  constructor() { this.buttons = []; this.settingEl = el('div'); this.controlEl = el('div'); settings.push(this); }
+  setHeading() { return this; }
   setName(n) { this.name = n; return this; } setDesc(d) { this.desc = d; return this; }
   addButton(f) { const c = new Control(); this.buttons.push(c); f(c); return this; }
   addToggle(f) { this.toggle = new Control(); f(this.toggle); return this; }
@@ -102,14 +103,14 @@ async function view(p) {
   const bar = find(v.contentEl, 'bible-search-update');
   return { frame: all(v.contentEl).some((e) => e.tag === 'iframe'), bar, text: () => bar.kids[0].text, press: async () => { await bar.kids[1].on.click(); }, buttons: bar ? bar.kids.filter((k) => k.tag === 'button').length : 0 };
 }
-async function wizard(p, mode, step) {
-  const w = new mod.OnboardingWizard(p.app, p);
-  w.plugin = p; w.stepIdx = 1;
-  await w.next();
-  t.eq(w.mode, mode, 'the wizard is in this mode');
-  if (step) { w.stepIdx = w.steps().indexOf(step); settings = []; w.renderStep(); await p.packStates(); await new Promise((r) => setImmediate(r)); }   // the update buttons join their rows once the files were looked at
-  return w;
+async function settingsTab(p) {
+  const tab = new mod.BibleSearchSettingTab(p.app, p);
+  Object.assign(tab, { app: p.app, plugin: p, containerEl: el('div'), update: undefined });
+  settings = []; tab.display();
+  await p.packStates(); await new Promise((r) => setImmediate(r));   // the update buttons join their rows once the files were looked at
+  return tab;
 }
+const setup = (p) => { const w = new mod.OnboardingWizard(p.app, p); w.plugin = p; w.onOpen(); return w; };
 const row = (name) => settings.filter((s) => s.name && s.name.startsWith(name)).pop();
 const button = (name, label) => (row(name) || { buttons: [] }).buttons.find((b) => b.label === label);
 
@@ -156,7 +157,7 @@ test('a-changed-download-is-refused', async () => {
   const v = await view(p);
   await v.press();
   t.eq(page(), before, 'the page stays');
-  t.ok(/checksum/.test(v.text()), v.text());
+  t.ok(/not what we expected/.test(v.text()), v.text());
 });
 test('failed-build-leaves-the-page-and-the-notice', async () => {
   const { vault, p, page } = await vaultFrom(), before = page();
@@ -164,7 +165,7 @@ test('failed-build-leaves-the-page-and-the-notice', async () => {
   vault.cachedRead = async (f) => { if (/Ruth 1/.test(f.path)) throw new Error('EIO'); return read(f); };
   await v.press();
   t.eq(page(), before, 'the page stays');
-  t.ok(/failed.*EIO/.test(v.text()), v.text());
+  t.ok(/Something went wrong.*works as before/.test(v.text()) && !/EIO/.test(v.text()), v.text());
   vault.cachedRead = read;
   t.ok((await view(p)).bar, 'and the update is still offered');
 });
@@ -193,7 +194,7 @@ const recorded = async (rel, at, text) => ({ templateTag: T.VAULT_TAG, packs: { 
 test('downloaded-extra-is-updated-with-the-page', async () => {
   const at = T.ONTHISDAY_PACK_PATH, { p, read, page } = await vaultFrom({ files: { [at]: day('old') }, settings: await recorded(OTD, at, day('old')) });
   const v = await view(p);
-  t.ok(v.bar && /On This Day/.test(v.text()), 'the notice names it');
+  t.ok(v.bar && /On this day/.test(v.text()), 'the notice names it');
   t.eq(asked.length, 0, 'without downloading anything');
   await v.press();
   t.eq(read(at), day('new'), 'updated');
@@ -203,45 +204,45 @@ test('downloaded-extra-is-updated-with-the-page', async () => {
 test('changed-extra-is-not-replaced-unasked', async () => {
   const at = T.ONTHISDAY_PACK_PATH, { p, read } = await vaultFrom({ files: { [at]: day('mine') }, settings: { ...await recorded(OTD, at, day('old')), templateTag: 'v1.2.40' } });
   const v = await view(p);
-  t.ok(/Kept as they are.*On This Day/.test(v.text()), v.text());
+  t.ok(/Kept as they are.*On this day/.test(v.text()), v.text());
   await v.press();
   t.eq(read(at), day('mine'), 'the notice’s button keeps it');
-  t.ok(notices.some((m) => /On This Day was kept/.test(m)), notices.join('|'));
-  await wizard(p, 'connect', 'extras');
-  await button('On This Day', 'Update pack').click();
-  t.eq(read(at), day('mine'), 'in the wizard, the first press only warns');
-  t.ok(/lost/.test(row('On This Day').desc), row('On This Day').desc);
-  await button('On This Day', 'Replace my version').click();
+  t.ok(notices.some((m) => /On this day was kept/.test(m)), notices.join('|'));
+  await settingsTab(p);
+  await button('On this day', 'Update').click();
+  t.eq(read(at), day('mine'), 'in the settings, the first press only warns');
+  t.ok(/lost/.test(row('On this day').desc), row('On this day').desc);
+  await button('On this day', 'Replace my version').click();
   t.eq(read(at), day('new'), 'the second replaces it');
 });
-test('an-extra-changed-while-the-wizard-is-open-still-warns', async () => {
+test('an-extra-changed-while-the-settings-are-open-still-warns', async () => {
   const at = T.ONTHISDAY_PACK_PATH, { vault, p, read } = await vaultFrom({ files: { [at]: day('old') }, settings: await recorded(OTD, at, day('old')) });
   p.settings.layers = { onthisday: false };
-  const w = await wizard(p, 'connect', 'extras');
+  await settingsTab(p);
   vault._external(at, day('mine'));
-  await button('On This Day', 'Update pack').click();
+  await button('On this day', 'Update').click();
   t.eq(read(at), day('mine'), 'the first press only warns');
-  await button('On This Day', 'Replace my version').click();
-  t.eq([read(at), w.data.layers.onthisday], [day('new'), false], 'the second replaces it, and a layer switched off stays off');
+  await button('On this day', 'Replace my version').click();
+  t.eq([read(at), p.settings.layers.onthisday], [day('new'), false], 'the second replaces it, and a layer switched off stays off');
 });
 test('an-extra-that-cannot-be-read-is-not-replaced', async () => {
   const at = T.ONTHISDAY_PACK_PATH, { vault, p, read } = await vaultFrom({ files: { [at]: day('mine') }, settings: await recorded(OTD, at, day('old')) });
-  await wizard(p, 'connect', 'extras');
+  await settingsTab(p);
   const readBinary = vault.readBinary;
   vault.readBinary = async () => { throw new Error('still syncing'); };
-  await button('On This Day', 'Update pack').click();
+  await button('On this day', 'Update').click();
   vault.readBinary = readBinary;
   t.eq(read(at), day('mine'), 'nothing is replaced');
   t.ok(notices.some((m) => /can't be read yet/.test(m)), notices.join('|'));
 });
 test('a-failed-replacement-still-says-replace', async () => {
   const at = T.ONTHISDAY_PACK_PATH, { p, read } = await vaultFrom({ files: { [at]: day('mine') }, settings: await recorded(OTD, at, day('old')) });
-  await wizard(p, 'connect', 'extras');
-  await button('On This Day', 'Update pack').click();
+  await settingsTab(p);
+  await button('On this day', 'Update').click();
   await serve({});
-  await button('On This Day', 'Replace my version').click();
+  await button('On this day', 'Replace my version').click();
   t.eq(read(at), day('mine'), 'the download failed, so nothing is replaced');
-  t.ok(button('On This Day', 'Replace my version'), 'and the button still says what it does');
+  t.ok(button('On this day', 'Replace my version'), 'and the button still says what it does');
 });
 test('one-changed-file-among-old-ones-keeps-the-extra', async () => {
   const [a, b] = T.EXTRA_PACKS.find((x) => x.key === 'places').files();
@@ -264,16 +265,16 @@ const PACKS = Object.fromEntries(Object.entries({
 }).map(([name, v]) => [`data/${name}.json`, JSON.stringify(v)]));
 const packFiles = (key) => T.EXTRA_PACKS.find((x) => x.key === key).files();
 for (const [key, label, at, rel] of [
-  ['places', 'Download pack', T.MAPS_PACK_PATH, 'data/places-map.json'],
-  ['places', 'Download pack', 'Bible/search-data/hm.json', 'data/history-map.json'],
-  ['words', 'Download pack', T.LEXICON_PACK_PATH, 'data/lexicon.json'],
-  ['plates', 'Download plates', T.platePartPath(1), 'data/plate-1.json'],
+  ['places', 'Download, 1.7 MB', T.MAPS_PACK_PATH, 'data/places-map.json'],
+  ['places', 'Download, 1.7 MB', 'Bible/search-data/hm.json', 'data/history-map.json'],
+  ['words', 'Download, 3.1 MB', T.LEXICON_PACK_PATH, 'data/lexicon.json'],
+  ['plates', 'Download, 5.7 MB', T.platePartPath(1), 'data/plate-1.json'],
 ]) {
   test(`first-download-warns-before-replacing-a-changed-${rel.slice(5, -5)}`, async () => {
     const { p, read } = await vaultFrom({ files: { [at]: 'mine' }, settings: { templateTag: T.VAULT_TAG } });
     await serve({ ...served, ...PACKS });
-    await wizard(p, 'connect', 'extras');
-    const named = settings.filter((x) => x.buttons.some((b) => b.label === label) && T.CONTENT_LAYERS.some((l) => l.label === x.name && l.key === (key === 'plates' ? 'places' : key)));
+    await settingsTab(p);
+    const named = settings.filter((x) => x.buttons.some((b) => b.label === label) && x.name === T.EXTRA_PACKS.find((l) => l.key === key).name);
     t.eq(named.length, 1, 'the download is offered');
     const [setting] = named, press = (l) => setting.buttons.find((b) => b.label === l).click();
     await press(label);
@@ -295,13 +296,13 @@ test('a-file-changed-while-the-update-runs-is-kept-and-named', async () => {
   const hm = 'Bible/search-data/hm.json', otd = T.ONTHISDAY_PACK_PATH, maps = packFiles('places');
   const old = Object.fromEntries(maps.map((f) => [f.path, 'old ' + f.rel]));
   const records = Object.fromEntries(await Promise.all(Object.entries({ ...old, [otd]: day('old') }).map(async ([f, text]) => [f, await T.sha256Hex(bytes(text))])));
-  for (const [when, at, name] of [[OTD, hm, 'Maps'], [OTD, otd, 'On This Day'], ['data/allotments.json', hm, 'Maps']]) {
+  for (const [when, at, name] of [[OTD, hm, 'Maps'], [OTD, otd, 'On this day'], ['data/allotments.json', hm, 'Maps']]) {
     const { vault, p, read } = await vaultFrom({ files: { ...old, [otd]: day('old') }, settings: { templateTag: T.VAULT_TAG, packs: { ...records } } });
     await serve({ ...served, ...PACKS });
     during(when, () => vault._external(at, 'mine'));
     await (await view(p)).press();
     t.eq(read(at), 'mine', `${at}, changed while ${when} is fetched, is kept`);
-    t.ok(notices.some((m) => m.includes(name + ' was kept')), 'and named: ' + notices.join('|'));
+    t.ok(notices.some((m) => m.includes(name + (name === 'Maps' ? ' were kept' : ' was kept'))), 'and named: ' + notices.join('|'));
     if (at === hm) t.eq([read(T.MAPS_PACK_PATH), read(otd)], ['old data/places-map.json', day('new')], 'the rest of Maps waits too, and the other extra is updated');
   }
 });
@@ -312,7 +313,7 @@ test('a-plate-changed-while-the-update-runs-is-kept', async () => {
   during('data/plate-1.json', () => vault._external(T.platePartPath(1), 'mine'));
   await (await view(p)).press();
   t.eq(read(T.platePartPath(1)), 'mine', 'it is kept');
-  t.ok(notices.some((m) => /Atlas plates was kept/.test(m)), notices.join('|'));
+  t.ok(notices.some((m) => /Period maps were kept/.test(m)), notices.join('|'));
 });
 /* Two devices share a vault, and its settings with it. The other one runs a later version of
    the plugin, with a later file: this very main.js, under a later tag. */
@@ -342,8 +343,8 @@ test('an-older-device-leaves-a-later-extra-alone', async () => {
   t.eq(read(at), day('later'), 'the other device wrote its file');
   t.eq((await p.packStates()).onthisday, 'newer', 'which is known to be later than ours');
   t.ok(!(await view(p)).bar, 'no notice offers an older one');
-  await wizard(p, 'connect', 'extras');
-  t.eq(row('On This Day').buttons.length, 0, 'nor does the wizard');
+  await settingsTab(p);
+  t.ok(!button('On this day', 'Update'), 'nor do the settings');
   await p.updateAll(() => {});
   t.eq([read(at), asked.includes(OTD)], [day('later'), false], 'an update for another reason leaves it');
 });
@@ -380,7 +381,7 @@ test('a-later-extra-that-arrives-during-an-update-is-kept', async () => {
   during(OTD, () => { vault._external(at, day('later')); p.settings.packs[at] = pin; p.settings.packTags = { [at]: { pin, tag: 'v99.0.0' } }; });
   await (await view(p)).press();
   t.eq(read(at), day('later'), 'kept');
-  t.ok(notices.some((m) => /On This Day.*newer version/.test(m)) && !notices.some((m) => /changed/.test(m)), notices.join('|'));
+  t.ok(notices.some((m) => /On this day.*newer version/.test(m)) && !notices.some((m) => /changed/.test(m)), notices.join('|'));
 });
 // The other device's file and settings reach a device that has been open all along.
 const arrives = (vault, p, at, text, pin, more = {}) => {
@@ -432,7 +433,7 @@ test('a-later-extra-that-syncs-in-during-the-download-is-kept', async () => {
   during(OTD, () => arrives(vault, p, at, day('later'), pin));
   await (await view(p)).press();
   t.eq(read(at), day('later'), 'kept');
-  t.ok(notices.some((m) => /On This Day.*newer version/.test(m)), notices.join('|'));
+  t.ok(notices.some((m) => /On this day.*newer version/.test(m)), notices.join('|'));
 });
 test('settings-that-arrive-before-their-file-are-not-overwritten', async () => {
   const at = T.ONTHISDAY_PACK_PATH, pin = await T.sha256Hex(bytes(day('later')));
@@ -482,10 +483,10 @@ test('an-extra-that-cannot-be-read-is-named-by-the-update', async () => {
   vault.readBinary = async function (f) { if (f.path === ch) throw new Error('still syncing'); return readBinary.call(this, f); };
   await (await view(p)).press();
   t.eq([read(ch), read(otd)], ['old', day('new')], 'it is left alone, the other is updated');
-  t.ok(notices.some((m) => /Church History was not updated, because it can’t be read yet/.test(m)), notices.join('|'));
+  t.ok(notices.some((m) => /Church history was not updated, because it can’t be read yet/.test(m)), notices.join('|'));
   t.ok(!notices.some((m) => /up to date/.test(m)), 'and nothing says all is up to date');
   vault.readBinary = readBinary;
-  t.ok(/Church History/.test((await view(p)).text()), 'it is offered again once it can be read');
+  t.ok(/Church history/.test((await view(p)).text()), 'it is offered again once it can be read');
 });
 test('prayers-that-cannot-be-read-are-named-by-the-update', async () => {
   const note = 'Prayers/Monastic/Day by Day.md';   // one of the published prayers, from before there was a record
@@ -494,7 +495,7 @@ test('prayers-that-cannot-be-read-are-named-by-the-update', async () => {
   vault.cachedRead = async function (f) { if (f.path === note) throw new Error('still syncing'); return cachedRead.call(this, f); };
   await (await view(p)).press();
   t.eq(read(note), 'mine', 'it is left alone');
-  t.ok(notices.some((m) => /Prayers was not updated/.test(m)), notices.join('|'));
+  t.ok(notices.some((m) => /Prayers were not updated/.test(m)), notices.join('|'));
 });
 test('no-second-build-while-setup-is-downloading', async () => {
   const { p, page } = await vaultFrom(), before = page();
@@ -631,7 +632,7 @@ test('failed-extra-does-not-stop-the-page', async () => {
   await (await view(p)).press();
   t.eq(read(at), day('old'), 'the extra stays as it was');
   t.ok(page().includes('new'), 'the page is updated');
-  t.ok(notices.some((m) => /not every extra.*On This Day could not/.test(m)), notices.join('|'));
+  t.ok(notices.some((m) => /not every extra.*On this day could not/.test(m)), notices.join('|'));
   t.ok((await view(p)).bar, 'and the extra is still offered');
 });
 test('plates-fetch-only-what-changed', async () => {
@@ -665,41 +666,40 @@ test('a-prayers-folder-of-ones-own-is-not-a-download', async () => {
 });
 
 /* ── running setup again ── */
-test('extra-downloaded-in-a-second-setup-reaches-the-page', async () => {
-  const { p, page } = await vaultFrom({ settings: { templateTag: T.VAULT_TAG } });
-  const w = await wizard(p, 'connect', 'extras');
-  await button('On This Day', 'Download pack').click();
-  w.stepIdx = w.steps().indexOf('finish'); w.renderStep();
+test('extra-chosen-in-a-second-setup-reaches-the-page', async () => {
+  const { p, page } = await vaultFrom({ settings: { templateTag: T.VAULT_TAG } }), w = setup(p);
+  t.eq(w.mode, 'connect', 'the page that is there is used');
   await w.next();
-  t.ok(page().includes('"01-01"'), 'Connect builds the page with it');
+  w.data.extras.onthisday = true;
+  await w.next();
+  t.ok(page().includes('"01-01"'), 'the page is built with it');
 });
-test('extra-downloaded-then-cancelled-is-not-forgotten', async () => {
-  const { p, page } = await vaultFrom({ settings: { templateTag: T.VAULT_TAG } });
-  await wizard(p, 'connect', 'extras');
-  await button('On This Day', 'Download pack').click();
+test('extra-downloaded-but-not-built-is-not-forgotten', async () => {
+  const { vault, p, page } = await vaultFrom({ settings: { templateTag: T.VAULT_TAG } }), read = vault.cachedRead;
+  await settingsTab(p);
+  vault.cachedRead = async (f) => { if (/Ruth 1/.test(f.path)) throw new Error('EIO'); return read(f); };
+  await button('On this day', 'Download, 0.1 MB').click();
+  vault.cachedRead = read;
   const v = await view(p);
   t.ok(v.bar && /not on this page yet/.test(v.text()), 'the page says it is behind');
-  const w = await wizard(p, 'connect', 'finish');
-  await w.next();
-  t.ok(page().includes('"01-01"'), 'and a later Connect builds it');
+  const w = setup(p);
+  await w.next(); await w.next();
+  t.ok(page().includes('"01-01"'), 'and a later setup builds it');
 });
 test('second-setup-offers-another-bible', async () => {
-  const { p, page, read } = await vaultFrom({ settings: { templateTag: T.VAULT_TAG } });
-  const w = await wizard(p, 'connect');
-  t.ok(w.steps().includes('bibles'), 'the Bible step is there');
-  w.stepIdx = w.steps().indexOf('bibles'); settings = []; w.renderStep();
+  const { p, page, read } = await vaultFrom({ settings: { templateTag: T.VAULT_TAG } }), w = setup(p);
   t.eq(w.pendingDownloads().length, 0, 'nothing is picked for the reader');
-  settings.find((s) => /BSB|Berean/.test(s.name)).toggle.change(true);
-  w.stepIdx = w.steps().indexOf('finish'); w.renderStep();
-  t.ok(all(w.contentEl).some((e) => /^Download .*(BSB|Berean)/.test(e.text)), 'the last step names the download');
+  const box = all(w.contentEl).find((e) => e.tag === 'input' && e.value === 'BSB');
+  box.checked = true; box.on.change();
+  await w.next();
+  t.ok(all(w.contentEl).some((e) => /^Download 9 MB$/.test(e.text)), 'the button says how much it fetches');
   await w.next();
   t.ok(read('Bible/BSB/Ruth/Ruth 1 (BSB).md'), 'it is downloaded, beside the Bible that owns the plain names');
   t.ok(/"plain":"KJV"/.test(page()), 'and the page is built again');
 });
-test('connect-with-nothing-new-builds-nothing', async () => {
-  const { p, page } = await vaultFrom({ settings: { templateTag: T.VAULT_TAG } }), before = page();
-  const w = await wizard(p, 'connect', 'finish');
-  await w.next();
+test('setup-with-nothing-new-builds-nothing', async () => {
+  const { p, page } = await vaultFrom({ settings: { templateTag: T.VAULT_TAG } }), before = page(), w = setup(p);
+  await w.next(); await w.next();
   t.eq([page(), asked.length], [before, 0], 'as before');
 });
 

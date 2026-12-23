@@ -16,7 +16,7 @@
 
 "use strict";
 
-const { Plugin, ItemView, Modal, ConfirmationModal, PluginSettingTab, Setting, Notice, TFile, TFolder, normalizePath, requestUrl } = require("obsidian");
+const { Plugin, ItemView, Modal, ConfirmationModal, PluginSettingTab, Setting, Notice, TFile, TFolder, normalizePath, requestUrl, setIcon } = require("obsidian");
 
 const VIEW_TYPE = "bible-search-view";
 // Where the split build keeps each translation's verse text (bd-<TRANS>.json).
@@ -71,30 +71,30 @@ const deviceOfPath = (path) => {
    rather than \d+ so "il-999" is refused at the gate, not at the file lookup. */
 const PAYLOAD_ID = /^(?:bd-[A-Za-z0-9]{1,24}|ab|lex|xr|xa|bx|mp|bm|bw|jr|hm|al|pl|mg|rl|rw|rd|rm|em|me|mi|cmx|pl-(?:[0-9]|[1-9][0-9])|(?:il|cm)-(?:[0-9]|[1-5][0-9]|6[0-5]))$/;
 const payloadLabel = (id) =>
-	id.startsWith("bd-") ? `${id.slice(3)} verse data`
-	: id === "lex" ? "Dictionary"
-	: id === "xr" ? "Cross-reference data"
-	: id === "xa" ? "Anchored cross-reference data"
-	: id === "bx" ? "Book context data"
-	: id === "mp" ? "Place data"
-	: id === "bm" ? "Map outlines"
-	: id === "bw" ? "World map outlines"
-	: id === "jr" ? "Journey data"
-	: id === "hm" ? "History map data"
-	: id === "al" ? "Tribal allotment data"
-	: id === "mg" ? "Map place details"
-	: id === "rl" ? "Map landscape of the Land"
-	: id === "rw" ? "Map landscape of the Bible world"
-	: id === "rd" ? "Map of Roman roads"
-	: id === "rm" ? "Map borders"
-	: id === "em" ? "Map borders and empires"
-	: id === "me" ? "Map model list"
-	: id === "mi" ? "Map model pictures"
-	: id === "pl" ? "Atlas plate index"
-	: id.startsWith("pl-") ? "Atlas plate"
-	: id === "cmx" ? "Commentary index"
-	: id.startsWith("il-") ? "Hebrew/Greek data"
-	: "Commentary data";
+	id.startsWith("bd-") ? `The text of the ${id.slice(3)}`
+	: id === "lex" ? "The dictionary"
+	: id === "xr" ? "The cross-references"
+	: id === "xa" ? "The cross-references"
+	: id === "bx" ? "The book introductions"
+	: id === "mp" ? "The map’s list of places"
+	: id === "bm" ? "The map"
+	: id === "bw" ? "The world map"
+	: id === "jr" ? "The journeys"
+	: id === "hm" ? "The history on the map"
+	: id === "al" ? "The map of the tribes"
+	: id === "mg" ? "The place details of the map"
+	: id === "rl" ? "The landscape of the map"
+	: id === "rw" ? "The landscape of the world map"
+	: id === "rd" ? "The map of Roman roads"
+	: id === "rm" ? "The borders on the map"
+	: id === "em" ? "The kingdoms on the map"
+	: id === "me" ? "The map’s list of little models"
+	: id === "mi" ? "The map’s pictures of little models"
+	: id === "pl" ? "The list of period maps"
+	: id.startsWith("pl-") ? "This period map"
+	: id === "cmx" ? "The commentary search"
+	: id.startsWith("il-") ? "The Hebrew and Greek"
+	: "The commentary";
 // The optional content layers, in tab order. Each note layer names its source
 // folder; On This Day and Church History are assembled specially (no single
 // folder — see their builders). One registry drives the settings toggles, the
@@ -106,17 +106,17 @@ const CONTENT_LAYERS = [
 	// link to the entries it covers, and a vault with none still gets all 14k words.
 	// Counting that folder here would report the layer missing on exactly the vaults
 	// the download is meant for.
-	{ key: "words",         label: "Words",          folder: null },
+	{ key: "words",         label: "Dictionary",     folder: null },
 	{ key: "topics",        label: "Topics",         folder: "Topics" },
-	{ key: "faq",           label: "FAQ",            folder: "FAQ" },
+	{ key: "faq",           label: "Questions and answers",            folder: "FAQ" },
 	// folder: null for the same reason as Words — what makes this layer exist is the
 	// search-data sidecars (the cm-* commentary and the cmx index over it), not a
 	// folder of notes. It gates BOTH the Commentary tab and the reader study panel's
 	// commentary section, which is why turning it off has to take the tab with it.
 	{ key: "commentary",    label: "Commentary",     folder: null },
 	{ key: "history",       label: "Bible history",  folder: "Bible History" },
-	{ key: "churchhistory", label: "Church History", folder: null },
-	{ key: "onthisday",     label: "On This Day",    folder: null },
+	{ key: "churchhistory", label: "Church history", folder: null },
+	{ key: "onthisday",     label: "On this day",    folder: null },
 	// folder: null again, and this one gates TWO surfaces from one key: the History
 	// group's Maps tab and the Map tab in the reader's per-verse study panel. Both
 	// read search-data sidecars rather than notes, so there is no folder to count —
@@ -196,7 +196,7 @@ const DOCS = [
 ];
 
 // Inline crib notes, so the two contracts that bite most are readable without leaving settings.
-/* Shown in both the settings Quick reference and the wizard's download step.
+/* Shown in setup, under the advanced choice.
  * The search build detects translations from the vault (any Bible/{TRANS}/
  * folder in the right shape) — so a licensed text someone is entitled to
  * store needs no plugin change, only the layout described here. */
@@ -207,7 +207,7 @@ const LICENSED_REF = {
 		"not storing whole-Bible copies. If you have text you're licensed to keep\n" +
 		"a full copy of (check your licence — some publishers sell or grant\n" +
 		"full-text use), lay it out in the vault and the search picks it up\n" +
-		"automatically on the next rebuild:\n\n" +
+		"automatically on the next refresh:\n\n" +
 		"1. One folder per book:  Bible/NIV/Genesis/ … using exact canonical\n" +
 		"   names (Psalms, Song of Songs, 1 Corinthians).\n" +
 		"2. One note per chapter, suffixed with the code: 'Genesis 1 (NIV).md'.\n" +
@@ -217,36 +217,14 @@ const LICENSED_REF = {
 		"   Bold verse number at the start, ^n block anchor at the end.\n" +
 		"4. Frontmatter — copy any KJV chapter note and adjust: translation,\n" +
 		"   book, chapter, the bible/niv tag, and the 'Genesis 1 (NIV)' alias.\n" +
-		"5. Settings → Bible Search → Rebuild now. The translation appears in\n" +
-		"   the search menu and the reader.\n\n" +
+		"5. Settings → Bible Search → Advanced → Refresh. The Bible then appears\n" +
+		"   on the page.\n\n" +
 		"Any legally-obtained export works (Bible-software module export,\n" +
 		"publisher API you're licensed for, an e-text you own) — converting it\n" +
 		"to this shape is all that's needed. The same steps fit HCSB/CSB, NKJV,\n" +
 		"NASB, or any other translation. See Bible/README.md for the full\n" +
 		"format contract.",
 };
-
-const QUICK_REF = [
-	{
-		title: "The verse line — Bible/{TRANS}/{Book}/{Book} {n}.md",
-		body:
-			"**1** Now it came to pass in the days when the judges ruled… ^1\n\n" +
-			"Bold verse number at the start, block anchor ^n at the end, one verse per line.\n" +
-			"Miss either and the line is not a verse: it won't be indexed or linkable.\n\n" +
-			"KJV files are named 'Ruth 1.md'; every other translation is 'Ruth 1 (AMP).md'.\n" +
-			"The book folder must use the exact canonical name (Psalms, Song of Songs).",
-	},
-	{
-		title: "An article — Teaching/{Source}/…/{anything}.md",
-		body:
-			"---\ntitle: \"Walking in Love\"\nauthor: \"Example Ministry\"\ntopics: [\"Love\", \"Discipleship\"]\ndate: 2019-11-10\nsource: \"https://example.org/…\"\nexcerpt: \"One line shown when the terms miss the body.\"\n---\n\n" +
-			"All of it is optional — a note with just a # heading and prose indexes fine.\n" +
-			"Title falls back to the heading then the filename; topics to topic/* tags;\n" +
-			"excerpt to the first paragraph; source to the first external link.\n\n" +
-			"Skipped: README.md, hub notes (type: *hub or a hub tag), and notes with no prose.",
-	},
-	LICENSED_REF,
-];
 
 /* ── onboarding ─────────────────────────────────────────────────────────
  * First-run wizard. Either CONNECTS to a search HTML that already exists
@@ -304,21 +282,15 @@ const TRANSLATION_NAME = /^[A-Za-z0-9]{1,24}$/;
  */
 const HELLOAO_API = "https://bible.helloao.org/api";
 const DOWNLOADABLE = [
+	// In this order, because the first of these a vault gets owns the plain chapter names
+	// ("Ruth 1") that notes link to: the King James, when it is among them.
 	{
-		trans: "KJV", api: "eng_kjv", picked: true,
-		label: "King James Version (KJV)",
-		desc: "Public domain, except in the UK, where Crown letters patent still control printing. Becomes the anchor translation — it owns the bare “Ruth 1” chapter stems that cross-references and word studies link to.",
+		trans: "KJV", api: "eng_kjv", picked: true, mb: 9, name: "King James Version",
+		what: "The traditional wording, first printed in 1611.",
+		rights: "They are in the public domain, except in the UK, where Crown letters patent still control the printing of the King James Version.",
 	},
-	{
-		trans: "BSB", api: "BSB", picked: true,
-		label: "Berean Standard Bible (BSB)",
-		desc: "Public domain (dedicated to the public domain in 2023). A clear, readable modern translation.",
-	},
-	{
-		trans: "WEB", api: "ENGWEBP", picked: false,
-		label: "World English Bible (WEB)",
-		desc: "Public domain modern-English revision of the 1901 ASV.",
-	},
+	{ trans: "BSB", api: "BSB", picked: true, mb: 9, name: "Berean Standard Bible", what: "Clear, modern English. A good first choice." },
+	{ trans: "WEB", api: "ENGWEBP", picked: false, mb: 9, name: "World English Bible", what: "Modern English, close to the wording of the original." },
 ];
 // The scripture-vault release these URLs are pinned to. ONE constant, so the
 // template and both packs can never drift onto different tags — they used to be
@@ -562,7 +534,8 @@ function checkStop(stop) {
 // a whole download. Permanent 4xx (bad URL, missing book) fails fast.
 async function fetchJson(url, stop) {
 	let lastErr;
-	for (let attempt = 0; attempt < 5; attempt++) {
+	let unreachable = 0;
+	for (let attempt = 0; attempt < 5 && unreachable < 4; attempt++) {
 		if (attempt) await new Promise((r) => setTimeout(r, 1000 * 2 ** (attempt - 1)));
 		checkStop(stop);
 		try {
@@ -571,7 +544,12 @@ async function fetchJson(url, stop) {
 			if (status >= 200 && status < 300) return res.json;
 			lastErr = new Error(`Request failed, status ${status}`);
 			if (status >= 400 && status < 500 && status !== 429) break;
-		} catch (e) { lastErr = e; }
+		} catch (e) {
+			lastErr = e;
+			unreachable++;
+			// The device says it has no connection: waiting for one is the reader's to decide.
+			if (typeof navigator !== "undefined" && navigator.onLine === false) { lastErr = Object.assign(new Error(String((e && e.message) || e)), { offline: true }); break; }
+		}
 	}
 	throw lastErr;
 }
@@ -656,12 +634,12 @@ function isPageFrom(template, text) {
 async function pagePathProblem(app, htmlPath) {
 	const path = normalizePath(htmlPath);
 	const f = app.vault.getAbstractFileByPath(path);
-	const advice = "Move that file, or choose another path for the search page in Settings → Bible Search.";
+	const advice = "Move that file, or choose another place for the Bible page in Settings → Bible Search → Advanced.";
 	let text;
 	try {
 		if (f instanceof TFile) text = await app.vault.read(f);
 		else if (await app.vault.adapter.exists(path)) text = await app.vault.adapter.read(path);
-		else return /\.html$/i.test(path) ? null : `“${path}” doesn’t end in .html, so the search page can’t be saved there. Choose another path in Settings → Bible Search.`;
+		else return /\.html$/i.test(path) ? null : `“${path}” doesn’t end in .html, so the Bible page can’t be saved there. Choose another place in Settings → Bible Search → Advanced.`;
 	} catch (e) {
 		// At its usual path an unreadable page is still ours to repair.
 		return path === DEFAULT_SETTINGS.htmlPath ? null
@@ -671,7 +649,7 @@ async function pagePathProblem(app, htmlPath) {
 	if (!text.trim() || isSearchPage(text)) return null;
 	const template = await readVaultText(app, normalizePath(TEMPLATE_PATH)).catch(() => null);
 	return path !== normalizePath(TEMPLATE_PATH) && isPageFrom(template, text) ? null
-		: `“${path}” isn’t a Bible Search page, so it was not replaced. ${advice}`;
+		: `“${path}” isn’t a Bible page, so it was not replaced. ${advice}`;
 }
 async function writeIfAbsent(app, path, content) {
 	path = normalizePath(path);
@@ -1489,7 +1467,7 @@ async function ensureTemplate(app, settings, onProgress, stop) {
 		// already in place, the reader keeps it and is told; without one, setup stops.
 		if (e && e.pinned) { if (have) return "kept-unverified"; throw e; }
 		if (have) return "kept-offline";
-		throw new Error(`Couldn't fetch the search template from ${TEMPLATE_URL} — check your connection and try again.`);
+		throw Object.assign(new Error(`The Bible page's own file could not be downloaded: ${(e && e.message) || e}`), { offline: !!(e && e.offline) });
 	}
 	// Validate BEFORE writing. A captive portal answers 200 with a login page;
 	// written unchecked that becomes the template forever, every placeholder
@@ -1551,7 +1529,7 @@ async function importTranslation(app, spec, onProgress, stop) {
 		const info = byId.get(BOOK_IDS[bi]) ||
 			meta.find((b) => b.commonName === book || b.name === book);
 		if (!info) { missing.push(book); continue; }
-		onProgress?.(`${trans}: ${book} — book ${done + 1} of ${BOOK_ORDER.length}…`);
+		onProgress?.(`${trans}: ${book} — book ${done + 1} of ${BOOK_ORDER.length}…`, bi / BOOK_ORDER.length, book);
 		try {
 			// A few chapters in flight keeps this quick without hammering the API.
 			const total = info.numberOfChapters;
@@ -1619,7 +1597,7 @@ async function importTranslation(app, spec, onProgress, stop) {
 			done++;
 			consecutiveFailures = 0;
 		} catch (e) {
-			if (e && e.stopped) throw e;
+			if (e && (e.stopped || e.offline)) throw e;
 			failed.push(book);
 			if (++consecutiveFailures >= 3) {
 				const err = new Error(
@@ -1641,10 +1619,11 @@ async function importTranslation(app, spec, onProgress, stop) {
  * the next resume. Returns the build result plus human-readable problems;
  * an empty problems list means setup is finished and the ticket can go.
  */
-async function runSetupPipeline(app, htmlPath, pending, onProgress, layers, settings, stop) {
+async function runSetupPipeline(app, htmlPath, pending, onProgress, layers, settings, stop, job) {
 	// Before the downloads, not after minutes of them.
 	const badPath = await pagePathProblem(app, htmlPath);
-	if (badPath) throw new Error(badPath);
+	if (badPath) throw forReader(badPath);
+	if (job) return runJob(app, htmlPath, pending, settings, stop, job);
 	const problems = [];
 	for (const spec of pending) {
 		try {
@@ -1668,6 +1647,53 @@ async function runSetupPipeline(app, htmlPath, pending, onProgress, layers, sett
 	return { built, problems };
 }
 
+/* The same work with someone watching: Bibles in the order they are likely to be read, the
+ * page as soon as the first is whole, then the rest and the extras, then the page again.
+ * What fails is told apart from what is only worth a word (`job.note`), and a lost
+ * connection ends the run at once: everything after it would fail too. Returns the page
+ * that was built, if any, and the first thing that went wrong, if any did. */
+async function runJob(app, htmlPath, pending, settings, stop, job) {
+	let built = null, waiting = false, error = null;
+	const notes = new Set();
+	const build = async () => {
+		const t = await ensureTemplate(app, settings, null, stop);
+		if (t === "kept-local") notes.add(keptTemplate(t));
+		if (t === "kept-unverified") notes.add("The page kept its older version, because the new one did not download whole.");
+		built = await buildSearchIndex(app, htmlPath, null, settings.layers, stop, settings);
+		waiting = false;
+		for (const m of built.leftOut) notes.add(m);
+	};
+	const fetch = async (id, act) => {
+		job.set(id, "busy");
+		try { await act(); waiting = true; job.set(id, "ready"); return true; }
+		catch (e) {
+			if (e && e.stopped) throw e;
+			if (e && (e.edited || e.newer)) { notes.add(e.message); job.set(id, "kept"); return true; }
+			error = error || e;
+			job.set(id, "failed");
+			return !plainError(e).offline;
+		}
+	};
+	const order = pending.slice().sort((a, b) => PREFERRED.indexOf(a.trans) - PREFERRED.indexOf(b.trans));
+	let going = true;
+	for (let i = 0; going && i < order.length; i++) {
+		const spec = order[i];
+		going = await fetch(spec.trans, async () => {
+			const r = await importTranslation(app, spec, (text, part, book) => job.part(spec.trans, part || 0, book || ""), stop);
+			if (r.failed.length) throw new Error(`${spec.trans}: ${r.failed.join(", ")} did not arrive`);
+		});
+		if (going && !built && waiting && (i < order.length - 1 || job.extras.length)) { await build(); await job.first(); }
+	}
+	for (let i = 0; going && i < job.extras.length; i++) going = await fetch(job.extras[i].key, () => job.install(job.extras[i]));
+	// Without a whole Bible there is no page worth opening yet; with one, whatever came is on it.
+	const whole = surveyTranslations(app).translations.some((k) => !DOWNLOADABLE.some((d) => d.trans === k) || isTranslationComplete(app, k));
+	if (error ? waiting && whole : true) {
+		try { await build(); } catch (e) { if (!error || (e && e.stopped)) throw e; }
+	}
+	notes.forEach(job.note);
+	return { built, problems: [], error };
+}
+
 // Rebuild download specs from a persisted picks map — used by the wizard and
 // by the launch-time auto-resume. Complete translations drop out; a partial
 // one stays pending, and if it already owns the bare stems it keeps them.
@@ -1679,8 +1705,10 @@ function computePending(app, downloads) {
 	// no anchor yet, the first pick (KJV when selected) becomes it.
 	let anchorAssigned = !!anchor;
 	return picks.map((d) => {
-		const spec = { ...d, anchor: anchor === d.trans || !anchorAssigned };
-		anchorAssigned = true;
+		// One that was half fetched under the longer names keeps them, or it would be there twice.
+		const longer = BOOK_ORDER.some((b) => app.vault.getAbstractFileByPath(normalizePath(`Bible/${d.trans}/${b}/${b} 1 (${d.trans}).md`)));
+		const spec = { ...d, anchor: anchor === d.trans || (!anchorAssigned && !longer) };
+		if (spec.anchor) anchorAssigned = true;
 		return spec;
 	});
 }
@@ -2460,10 +2488,10 @@ const relOf = (url) => url.slice(RAW.length + 1);
 /* `needs` are the files without which the extra counts as not installed; `files` all
  * that it writes and that have a pin. `dl` returns a count for `done`. */
 const EXTRA_PACKS = [
-	{ key: "onthisday", name: "On This Day", needs: [ONTHISDAY_PACK_PATH],
+	{ key: "onthisday", name: "On this day", needs: [ONTHISDAY_PACK_PATH],
 		files: () => [{ path: ONTHISDAY_PACK_PATH, rel: relOf(ONTHISDAY_PACK_URL) }],
 		dl: downloadOnThisDayPack, done: (n) => `On This Day pack added — ${n} calendar days.` },
-	{ key: "churchhistory", name: "Church History", needs: [CHURCHHISTORY_PACK_PATH],
+	{ key: "churchhistory", name: "Church history", needs: [CHURCHHISTORY_PACK_PATH],
 		files: () => [{ path: CHURCHHISTORY_PACK_PATH, rel: relOf(CHURCHHISTORY_PACK_URL) }],
 		dl: downloadChurchHistoryPack, done: (n) => `Church History pack added — ${n} branches.` },
 	{ key: "words", name: "Dictionary", needs: [LEXICON_PACK_PATH, LEXICON_META_PATH],
@@ -2472,8 +2500,7 @@ const EXTRA_PACKS = [
 	{ key: "places", name: "Maps", needs: [MAPS_PACK_PATH, BASEMAP_PACK_PATH],
 		files: () => MAP_PACK_FILES.map((f) => ({ path: f.path, rel: relOf(f.url) })),
 		dl: downloadMapsPack, done: (n) => `Maps added — ${n.toLocaleString()} places, and the basemap they are drawn on.` },
-	{ key: "plates", name: "Atlas plates", needs: [PLATES_INDEX_PATH],
-		tip: "Ten period maps from Shepherd's Historical Atlas (1911, public domain) — about 5 MB",
+	{ key: "plates", name: "Period maps", needs: [PLATES_INDEX_PATH],
 		files: () => [{ path: PLATES_INDEX_PATH, rel: relOf(PLATES_INDEX_URL) }].concat(Object.keys(PINNED_SHA256)
 			.map((rel) => /^data\/plate-(\d+)\.json$/.exec(rel)).filter(Boolean)
 			.map((m) => ({ path: platePartPath(m[1]), rel: m[0] }))),
@@ -2536,7 +2563,7 @@ async function checkPack(app, settings, pack, only) {
 	if (state !== "edited" && state !== "unreadable" && state !== "newer") return;
 	const e = new Error(state === "edited"
 		? `The ${pack.name} files were changed, so they were kept.`
-		: state === "newer" ? `${pack.name} was kept, because it comes from a newer version of Bible Search. Update the plugin on this device.`
+		: state === "newer" ? `${pack.name} ${was(pack.name)} kept, because ${/s$/.test(pack.name) ? "they come" : "it comes"} from a newer version of Bible Search. Update the plugin on this device.`
 		: `The ${pack.name} files can't be read yet. They may still be syncing, so nothing was changed. Try again in a moment.`);
 	e[state] = true;
 	throw e;
@@ -2585,11 +2612,11 @@ async function buildSearchIndex(app, htmlPath, onProgress, layers, stop, setting
 	if (badPath) throw new Error(badPath);
 	const { translations, anchor } = surveyTranslations(app);
 	if (!translations.length) {
-		throw new Error("No Bible text found under Bible/ — download or import a translation first.");
+		throw forReader("There is no Bible in this vault yet. Open setup to choose one.");
 	}
 	const templateFile = vault.getAbstractFileByPath(normalizePath(TEMPLATE_PATH));
 	if (!(templateFile instanceof TFile)) {
-		throw new Error(`Search template missing at "${TEMPLATE_PATH}".`);
+		throw new Error(`The Bible page's own file is missing at "${TEMPLATE_PATH}".`);
 	}
 
 	// One pass over the vault's markdown files, binned by translation/book.
@@ -2869,11 +2896,144 @@ async function buildSearchIndex(app, htmlPath, onProgress, layers, stop, setting
 	};
 }
 
+// Maps, Period maps, Prayers: the names that are plural.
+const was = (name) => (/s$/.test(name) ? "were" : "was");
 const andList = (a) => (a.length < 2 ? a.join("") : a.slice(0, -1).join(", ") + " and " + a[a.length - 1]);
+/* ── what a reader can have ─────────────────────────────────────────────
+ * Bibles and extras, by the names and sizes a reader sees. Setup, the settings and the
+ * page all show this one list, so none of them can say something is there when it is not.
+ * `mb` is what it takes in the vault: a Bible is its chapter notes and the page's copy. */
+const OWN_NOTES = ["topics", "faq", "history", "articles"];   // content layers made of the reader's own notes
+const EXTRAS = [
+	{ key: "words", mb: 3.1, picked: true, what: "Look up 14,197 Hebrew and Greek words by their English meaning" },
+	{ key: "places", mb: 1.7, picked: true, what: "See where a chapter happened, with journeys and eras" },
+	{ key: "plates", mb: 5.7, picked: false, what: "Ten scanned maps from a 1911 atlas" },
+	{ key: "prayers", mb: 0.1, picked: true, what: "80 prayers from the church fathers to today" },
+	{ key: "churchhistory", mb: 0.2, picked: false, what: "A family tree of 132 church branches" },
+	{ key: "onthisday", mb: 0.1, picked: false, what: "Church calendar entries for 114 days of the year" },
+];
+const mbText = (mb) => `${mb < 10 ? +mb.toFixed(1) : Math.round(mb)} MB`;
+const packOf = (key) => EXTRA_PACKS.find((p) => p.key === key);
+const countNotes = (app, folder) => app.vault.getMarkdownFiles()
+	.filter((f) => f.path.startsWith(folder + "/") && !/^readme$/i.test(f.basename)).length;
+// Is an extra in the vault? The same files its builder reads: some need two.
+function hasExtra(app, key) {
+	const has = (p) => !!app.vault.getAbstractFileByPath(normalizePath(p));
+	switch (key) {
+		case "words": return has(LEXICON_PACK_PATH) && has(LEXICON_META_PATH);
+		case "places": return has(MAPS_PACK_PATH) && has(BASEMAP_PACK_PATH);
+		case "plates": return has(PLATES_INDEX_PATH);
+		case "prayers": return countNotes(app, PRAYERS_FOLDER) > 0;
+		case "churchhistory": return has("tools/data/denominations.js") || has(CHURCHHISTORY_PACK_PATH);
+		case "onthisday": return has("tools/data/on-this-day.js") || has(ONTHISDAY_PACK_PATH);
+		case "commentary": return has(CMINDEX_PACK_PATH) && has(CMINDEX_META_PATH);
+	}
+	return false;
+}
+/* Everything there is to have. `has`: it is in the vault. `shown`: it is on the page too,
+ * or will be when the page is next made. The period maps have no switch of their own. */
+function shelfOf(app, settings) {
+	const { translations } = surveyTranslations(app);
+	const bibles = ["BSB", "KJV", "WEB"].map((k) => DOWNLOADABLE.find((d) => d.trans === k)).map((d) => {
+		const has = isTranslationComplete(app, d.trans);
+		return { kind: "bible", key: d.trans, name: d.name, what: d.what, mb: d.mb, has, shown: has, part: !has && translations.includes(d.trans) };
+	});
+	const own = translations.filter((k) => !DOWNLOADABLE.some((d) => d.trans === k))
+		.map((k) => ({ kind: "bible", key: k, name: k, what: `Your own notes in Bible/${k}`, mb: 0, has: true, shown: true, own: true }));
+	const extras = EXTRAS.map((x) => {
+		const has = hasExtra(app, x.key);
+		return { kind: "extra", key: x.key, name: packOf(x.key).name, what: x.what, mb: x.mb, has, shown: has && (x.key === "plates" || layerEnabled(settings.layers, x.key)) };
+	});
+	return bibles.concat(own, extras);
+}
+
+/* What went wrong, for a reader: a title, a sentence, and the original words for someone
+ * who wants to report it. Nothing is shown to a reader that has not been through here. */
+const NETWORK = /ERR_(INTERNET|NETWORK|NAME|CONNECTION|ADDRESS|TIMED|PROXY|SSL|CERT)|\bnetwork\b|\boffline\b|\binternet\b|hostname|ENOTFOUND|EAI_AGAIN|ETIMEDOUT|ECONN|timed out|failed to fetch|load failed/i;
+const OFFLINE = (detail) => ({ title: "No internet connection", text: "Check your connection, then try again.", detail, offline: true });
+function plainError(e) {
+	const detail = String((e && e.message) || e);
+	if (e && (e.edited || e.newer || e.unreadable || e.plain)) return { title: "Not changed", text: detail, detail: "" };
+	if (e && e.offline) return OFFLINE(detail);
+	if (e && e.pinned) return { title: "The download was not what we expected", text: "A file did not match this version of Bible Search, so it was not used. Try again later, or look for an update to the plugin.", detail };
+	if (/status \d{3}|\bHTTP \d{3}|got \d{3}/.test(detail)) return { title: "The download site is not answering", text: "This is usually over in a few minutes. Try again then.", detail };
+	if (/not valid JSON|unexpected shape|isn't a template|Unexpected token|JSON/i.test(detail)) return { title: "The download did not arrive whole", text: "On a guest or hotel network, sign in to it first. Then try again.", detail };
+	if (/did not arrive/.test(detail)) return { title: "Some of it did not arrive", text: "Try again to get the rest.", detail };
+	if (NETWORK.test(detail)) return OFFLINE(detail);
+	if (/ENOSPC|no space|quota/i.test(detail)) return { title: "There is no room left", text: "This device is full. Make some room, then try again.", detail };
+	return { title: "Something went wrong", text: "Try again. If it happens again, tell us about it from the settings.", detail };
+}
+const plainLine = (e) => { const p = plainError(e); return p.title === "Not changed" ? p.text : `${p.title}. ${p.text}`; };
+// An error whose own words are meant for the reader.
+function forReader(message) { const e = new Error(message); e.plain = true; return e; }
+
+/* A question in Obsidian's own window. Resolves true only for the button that goes ahead. */
+function askFirst(app, { title, body, keep, go }) {
+	return new Promise((resolve) => {
+		const modal = new Modal(app);
+		let yes = false;
+		modal.titleEl.setText(title);
+		for (const line of [].concat(body)) modal.contentEl.createEl("p", { text: line });
+		new Setting(modal.contentEl)
+			.addButton((b) => b.setButtonText(keep).onClick(() => modal.close()))
+			.addButton((b) => destructive(b.setButtonText(go)).setCta().onClick(() => { yes = true; modal.close(); }));
+		modal.onClose = () => resolve(yes);
+		modal.open();
+	});
+}
+
+/* A chapter or book note exactly as a download writes it: its own properties, headings,
+ * links and verses, and nothing a reader added. Removing a Bible takes only these. */
+function untouchedBibleNote(text) {
+	const m = /^---\n([\s\S]*?)\n---\n([\s\S]*)$/.exec(text);
+	if (!m) return false;
+	const props = /^(tags: \[bible, bible\/[a-z0-9]+, bible\/(chapter|book)\]|aliases: \["[^"\]]*"\]|translation: \w+|book: "[^"]*"|chapter: \d+)$/;
+	if (!m[1].split("\n").every((l) => props.test(l))) return false;
+	return m[2].split("\n").every((l) => {
+		if (!l.trim() || /^# [\w ]+( \(\w+\))?$/.test(l) || l === "## Chapters") return true;
+		if (/^Part of \[\[[^\]]+\]\]( · \[\[[^\]]+\]\])*$/.test(l) || /^\[\[[^\]]+\]\]( · \[\[[^\]]+\]\])*$/.test(l)) return true;
+		const v = VERSE_RE.exec(l);
+		return !!v && v[1] === v[3] && !/\[\[|==|%%|\*\*|~~|<|#\w/.test(v[2]);
+	});
+}
+
 const keptTemplate = (t) => (t === "adopted"
 	? `The search template in this vault (${TEMPLATE_PATH}) was kept, because there is no record of where it came from.`
 	: `Your edited search template (${TEMPLATE_PATH}) was kept.`) +
-	` To take the ${VAULT_TAG} version, delete it and run “Rebuild search index”.`;
+	` To take the ${VAULT_TAG} version, delete it and run “Refresh the Bible page”.`;
+
+/* One running setup: what it fetches and how far each is. The plugin does the work, so it
+ * goes on behind a closed window; a window opened meanwhile watches the same one. */
+function makeJob(app, ticket, canRead) {
+	const items = computePending(app, ticket)
+		.sort((a, b) => PREFERRED.indexOf(a.trans) - PREFERRED.indexOf(b.trans))
+		.map((d) => ({ id: d.trans, name: d.name, mb: d.mb, state: "waiting", part: 0, note: "" }));
+	for (const x of EXTRAS) {
+		if (ticket && ticket["extra:" + x.key] && !hasExtra(app, x.key)) items.push({ id: x.key, name: packOf(x.key).name, mb: x.mb, state: "waiting", part: 0, note: "" });
+	}
+	const watch = new Set();
+	return { items, canRead, watch, notes: [], outcome: null, error: null,
+		tell() { for (const f of watch) f(this); },
+		get done() {
+			const all = items.reduce((s, i) => s + i.mb, 0) || 1;
+			return items.reduce((s, i) => s + i.mb * (i.state === "ready" || i.state === "kept" ? 1 : i.part), 0) / all;
+		} };
+}
+const JOB_WORDS = { waiting: "Waiting", busy: "Downloading", ready: "Ready", kept: "Kept as it was", failed: "Not finished" };
+
+// The tick, the row and its words: a whole line that can be pressed.
+function checkRow(parent, { value, name, what, right, checked, onChange }) {
+	const row = parent.createEl("label", { cls: "bible-search-check" });
+	const box = row.createEl("input", { attr: { type: "checkbox" } });
+	box.value = value;
+	box.checked = !!checked;
+	const text = row.createEl("span", { cls: "bible-search-check-text" });
+	text.createEl("b", { text: name });
+	if (what) text.createEl("small", { text: what });
+	if (right) row.createEl("em", { text: right });
+	box.addEventListener("change", () => onChange(box.checked));
+	return box;
+}
 
 class OnboardingWizard extends Modal {
 	constructor(app, plugin) {
@@ -2881,94 +3041,105 @@ class OnboardingWizard extends Modal {
 		this.plugin = plugin;
 		this.finished = false;
 		this.stepIdx = 0;
-		this.mode = "create"; // 'create' | 'connect' — decided after the locate step
-		this.data = {
-			htmlPath: plugin.settings.htmlPath || DEFAULT_SETTINGS.htmlPath,
-			openNotesInNewTab: plugin.settings.openNotesInNewTab,
-			writeSetupNote: true,
-			downloads: Object.fromEntries(DOWNLOADABLE.map((d) => [d.trans, d.picked])),
-			// Which optional content layers to include — seeded from current settings
-			// (all-on for a fresh install) and adjusted in the Extras step.
-			layers: Object.fromEntries(CONTENT_LAYERS.map((l) => [l.key, layerEnabled(plugin.settings.layers, l.key)])),
-		};
-		// Snapshot to detect a layer change on a re-run (connect mode → rebuild).
-		this._initialLayers = JSON.stringify(this.data.layers);
+		this.problem = "";
+		this.data = { htmlPath: plugin.settings.htmlPath || DEFAULT_SETTINGS.htmlPath, writeSetupNote: false, downloads: {}, extras: {} };
+		this.app = app;
+		this.suggest();
 	}
 
-	steps() {
-		return this.mode === "connect"
-			? ["welcome", "locate", "existing", "bibles", "extras", "prefs", "finish"]
-			: ["welcome", "locate", "status", "bibles", "extras", "prefs", "finish"];
+	/* What is ticked to begin with. Someone starting out gets the safe choices. With a page
+	 * or Bible notes already there, only what an earlier setup left half done is ticked. */
+	suggest() {
+		const shelf = this.shelf(), fresh = !this.detectExisting(this.data.htmlPath) && !shelf.some((x) => x.kind === "bible" && (x.has || x.own));
+		this.data.downloads = Object.fromEntries(DOWNLOADABLE.map((d) => {
+			const x = shelf.find((s) => s.key === d.trans);
+			return [d.trans, !x.has && ((fresh && d.picked) || (fresh && x.part))];
+		}));
+		this.data.extras = Object.fromEntries(EXTRAS.map((x) => [x.key, fresh && x.picked && !shelf.find((s) => s.key === x.key).has]));
 	}
+
+	shelf() { return shelfOf(this.app, this.plugin.settings); }
+	steps() { return ["bibles", "extras"]; }
+	// A page is there already: this setup adds to it.
+	get mode() { return this.detectExisting(this.data.htmlPath) ? "connect" : "create"; }
 
 	onOpen() {
-		this.titleEl.setText("Set up Bible Search");
+		if (this.modalEl && this.modalEl.addClass) this.modalEl.addClass("bible-search-setup");
+		const job = this.plugin.job;
+		if (job && !job.outcome) { this.watchJob(job); return; }
 		this.renderStep();
 	}
 
-	// Dismissal is never fatal: stop nagging on launch, point at the re-run paths.
+	// Dismissal is never fatal: stop asking on launch, and say where to find it again.
 	onClose() {
+		if (this._watching) this._watching.watch.delete(this._watcher);
 		this.contentEl.empty();
-		if (!this.finished) {
-			new Notice('Setup skipped — run "Bible Search: Run setup wizard" from the command palette anytime.', 6000);
+		if (!this.finished && !this.plugin.settings.onboarded) {
+			new Notice("To come back to this: Settings → Bible Search → Open setup.", 6000);
 			this.plugin.settings.onboarded = true;
 			this.plugin.saveSettings();
 		}
 	}
 
 	renderStep() {
-		const c = this.contentEl;
+		const c = this.contentEl, step = this.steps()[this.stepIdx];
 		c.empty();
-		const steps = this.steps();
-		const step = steps[this.stepIdx];
-		c.createDiv({ cls: "bible-search-onb-step", text: `Step ${this.stepIdx + 1} of ${steps.length}` });
-		this["render_" + step](c);
-
-		const nav = new Setting(c);
-		if (this.stepIdx > 0) nav.addButton((b) => b.setButtonText("Back").onClick(() => { this.stepIdx--; this.renderStep(); }));
-		nav.addButton((b) => b.setButtonText("Cancel").onClick(() => this.close()));
-		nav.addButton((b) => b
-			.setButtonText(step === "finish" ? (this.mode === "connect" ? "Connect" : "Finish setup") : "Next")
-			.setCta()
-			.onClick(() => this.next()));
+		const body = c.createDiv({ cls: "bible-search-setup-body" });
+		this["render_" + step](body);
+		const foot = c.createDiv({ cls: "bible-search-setup-foot" });
+		if (this.stepIdx > 0) foot.createEl("button", { text: "Back" }).addEventListener("click", () => { this.stepIdx--; this.renderStep(); });
+		foot.createEl("span", { text: `Step ${this.stepIdx + 1} of ${this.steps().length}` });
+		this.goButton = foot.createEl("button", { cls: "mod-cta" });
+		this.goButton.addEventListener("click", () => this.next());
+		this.refreshFoot();
+	}
+	refreshFoot() {
+		const b = this.goButton;
+		if (!b) return;
+		const mb = this.toFetch().reduce((s, x) => s + x.mb, 0);
+		b.setText(this.stepIdx === 0 ? "Next" : mb ? `Download ${mbText(mb)}` : "Done");
+		b.disabled = !this.canGoOn();
+	}
+	// There must be a Bible: one that is ticked, or one that is there.
+	canGoOn() {
+		return Object.values(this.data.downloads).some(Boolean) || surveyTranslations(this.app).translations.length > 0
+			|| this.mode === "connect";
+	}
+	toFetch() {
+		return this.shelf().filter((x) => !x.has && (x.kind === "bible" ? this.data.downloads[x.key] : this.data.extras[x.key]));
 	}
 
 	// One tap at a time: checking the page path takes a moment, and a second tap in it
 	// would skip a step.
 	async next() {
-		if (this._stepping) return;
+		if (this._stepping || !this.canGoOn()) return;
 		this._stepping = true;
 		try { await this.advance(); } finally { this._stepping = false; }
 	}
 
 	async advance() {
-		const step = this.steps()[this.stepIdx];
-		if (step === "locate") {
-			const path = normalizePath((this.data.htmlPath || "").trim());
-			if (!path || path === "/") { new Notice("Enter a vault path for the search HTML."); return; }
-			const at = this.stepIdx;
+		const at = this.stepIdx;
+		if (at === 0) {
+			const path = normalizePath((this.data.htmlPath || "").trim()) || DEFAULT_SETTINGS.htmlPath;
 			const bad = await pagePathProblem(this.app, path);
 			if (this.stepIdx !== at) return;   // Back was pressed meanwhile
-			if (bad) { new Notice(bad, 10000); return; }
+			this.problem = bad || "";
+			if (bad) { this.renderStep(); return; }
 			this.data.htmlPath = path;
-			const mode = this.detectExisting(path) ? "connect" : "create";
-			// With a page already there, a Bible is added only when the reader picks it.
-			if (mode !== this.mode) this.data.downloads = Object.fromEntries(DOWNLOADABLE.map((d) => [d.trans, mode === "create" && d.picked]));
-			this.mode = mode;
+			this.stepIdx = 1;
+			this.renderStep();
+			return;
 		}
-		if (step === "finish") { await this.apply(); return; }
-		this.stepIdx++;
-		this.renderStep();
+		await this.apply();
 	}
 
-	// Same anchor predicate as the plugin's hasData() — keep the two in sync.
 	detectExisting(path) {
 		return this.app.vault.getAbstractFileByPath(normalizePath(path)) instanceof TFile;
 	}
 
-	/* What of the starter kit is already in this vault? Drives the status step
-	 * and the checklist note. Translation/anchor detection mirrors
-	 * tools/lib/translations.js so the wizard and the build agree. */
+	/* What of the starter kit is already in this vault? For the note of terminal commands.
+	 * Translation/anchor detection mirrors tools/lib/translations.js so that the wizard and
+	 * the build agree. */
 	surveyVault() {
 		const has = (p) => !!this.app.vault.getAbstractFileByPath(normalizePath(p));
 		const tooling = {
@@ -2987,320 +3158,76 @@ class OnboardingWizard extends Modal {
 
 	/* ── steps ─────────────────────────────────────────────── */
 
-	render_welcome(c) {
-		c.createEl("p", {
-			text:
-				"Welcome to Bible Search. This short wizard sets up a searchable Bible — every verse, " +
-				"plus topics, articles and history — as a page you can open right inside Obsidian. " +
-				"A few taps and you're ready to search.",
-		});
-		const rec = c.createEl("div", { cls: "bible-search-onb-rec" });
-		rec.createEl("strong", { text: "Tip: give Bible Search its own vault. " });
-		rec.appendText(
-			"A full Bible is ~1,200 notes per translation, and topics, articles and history add many more. " +
-			"Keeping all of it in a dedicated Obsidian vault keeps that bulk out of your personal notes, your " +
-			"graph uncluttered and sync fast — you can switch vaults anytime from Obsidian's vault menu. " +
-			"If this is that vault, carry on.");
-	}
-
-	render_locate(c) {
-		c.createEl("p", {
-			text:
-				"Bible Search hosts a generated HTML page — the search interface, built from this " +
-				"vault's Bible text and articles (the verse text itself lives beside it in " +
-				"Bible/search-data/). First, where is (or where will) that page (be)?",
-		});
-		new Setting(c)
-			.setName("Search interface file")
-			.setDesc("Vault path to the generated Bible Search HTML.")
-			.addText((t) => t
-				.setPlaceholder(DEFAULT_SETTINGS.htmlPath)
-				.setValue(this.data.htmlPath)
-				.onChange((v) => { this.data.htmlPath = v; }));
-
-		// A generated file may already exist under another name — offer what's there.
-		const candidates = this.app.vault.getFiles()
-			.filter((f) => f.extension === "html" && !f.name.includes("template"))
-			.slice(0, 5);
-		if (candidates.length) {
-			c.createEl("p", { cls: "setting-item-description", text: "HTML files already in this vault:" });
-			for (const f of candidates) {
-				new Setting(c)
-					.setName(f.path)
-					.addButton((b) => b.setButtonText("Use this file").onClick(() => {
-						this.data.htmlPath = f.path;
-						this.renderStep();
-					}));
-			}
-		}
-	}
-
-	render_existing(c) {
-		const f = this.app.vault.getAbstractFileByPath(this.data.htmlPath);
-		const size = f instanceof TFile && f.stat ? ` (${(f.stat.size / 1024 / 1024).toFixed(1)} MB)` : "";
-		c.createEl("p", {
-			text:
-				`Found "${this.data.htmlPath}"${size} — connecting to it. ` +
-				"It is rebuilt when you add a Bible, download or update an extra, or change which layers it includes.",
-		});
-	}
-
-	render_status(c) {
-		const s = this.surveyVault();
-		c.createEl("p", {
-			text:
-				`No file at "${this.data.htmlPath}" yet — the wizard can build it for you. ` +
-				"Here is what this vault already has:",
-		});
-		const row = (ok, name, desc) =>
-			new Setting(c).setName(`${ok ? "✓" : "✗"} ${name}`).setDesc(desc);
-		row(s.tooling.builder, "Search builder", "Bible/build-bible-search.js");
-		row(s.tooling.template, "Search template", "Bible/bible-search-template.html");
-		row(s.tooling.importer, "Bible importer", "tools/import-bible.js");
-		row(
-			s.translations.length > 0,
-			s.translations.length ? `Translations: ${s.translations.join(", ")}` : "No Bible text yet",
-			s.translations.length
-				? (s.anchor ? `Anchor translation: ${s.anchor} (owns the bare "Ruth 1" stems).` : "⚠ No anchor detected — exactly one translation must use unsuffixed chapter files.")
-				: "Folders under Bible/ holding canonical book folders count as translations."
-		);
-		new Setting(c)
-			.setName("Write a setup checklist note")
-			.setDesc(`Creates "${SETUP_NOTE_PATH}" in the vault root with the exact commands for the missing pieces. Never overwrites an existing note.`)
-			.addToggle((t) => t.setValue(this.data.writeSetupNote).onChange((v) => { this.data.writeSetupNote = v; }));
-	}
-
 	render_bibles(c) {
-		const s = this.surveyVault();
-		c.createEl("p", {
-			text:
-				(this.mode === "connect" ? "Add another Bible?" : "Download Bible text now?") + " These translations are public domain (the KJV " +
-				"except in the UK, where Crown letters patent still control printing). The wizard downloads them and builds the search page, no " +
-				"other tools needed. Existing files are never overwritten.",
-		});
-		for (const d of DOWNLOADABLE) {
-			const complete = isTranslationComplete(this.app, d.trans);
-			const partial = !complete && s.translations.includes(d.trans);
-			const resume = partial && this.mode === "create";
-			if (resume) this.data.downloads[d.trans] = true;
-			new Setting(c)
-				.setName(d.label + (complete ? " — already in this vault" : resume ? " — partially downloaded, will resume" : partial ? " — partly in this vault" : ""))
-				.setDesc(d.desc)
-				.addToggle((t) => t
-					.setValue(complete ? false : this.data.downloads[d.trans])
-					.setDisabled(complete)
-					.onChange((v) => { this.data.downloads[d.trans] = v; }));
+		c.createEl("h2", { text: "Which Bible would you like?" });
+		c.createEl("p", { cls: "bible-search-mut", text: "Choose one or more. Each is saved in your vault and works offline." });
+		const list = c.createDiv({ cls: "bible-search-checks" });
+		for (const x of this.shelf().filter((s) => s.kind === "bible")) {
+			if (x.has) { this.thereRow(list, x); continue; }
+			checkRow(list, { value: x.key, name: x.name, what: x.part ? "Partly in your vault. The rest is fetched." : x.what, right: mbText(x.mb), checked: this.data.downloads[x.key],
+				onChange: (v) => { this.data.downloads[x.key] = v; this.refreshFoot(); } });
 		}
-		const lic = c.createEl("details", { cls: "bible-search-ref" });
-		lic.createEl("summary", {
-			text: "Why no ESV, NIV, CSB, NLT or AMP? (And how to add one you're licensed to store.)",
-		});
-		lic.createEl("pre", { text: LICENSED_REF.body });
-		c.createEl("p", {
-			cls: "setting-item-description",
-			text: "Each translation is ~1,200 small notes and takes a few minutes on a normal connection.",
-		});
+		// Public domain is a fact about each text, and for one of them not everywhere.
+		c.createEl("p", { cls: "bible-search-small", text: `These translations are free to download and keep. ${DOWNLOADABLE.find((d) => d.trans === "KJV").rights} Each adds about 1,250 notes to this vault, so many readers give the Bible a vault of its own.` });
+		this.renderAdvanced(c);
 	}
 
-	// Which downloads are actually actionable: picked, and not fully downloaded.
-	// A partial translation (aborted download) stays pending so a re-run resumes it.
+	thereRow(list, x) {
+		const row = list.createDiv({ cls: "bible-search-check is-there" });
+		const text = row.createEl("span", { cls: "bible-search-check-text" });
+		text.createEl("b", { text: x.name });
+		if (x.what) text.createEl("small", { text: x.what });
+		row.createEl("em", { text: "In your vault" });
+	}
+
+	renderAdvanced(c) {
+		const box = c.createEl("details", { cls: "bible-search-ref bible-search-adv" });
+		box.open = !!(this.problem || this._advOpen);
+		box.addEventListener("toggle", () => { this._advOpen = box.open; });
+		box.createEl("summary", { text: "I already have a Bible page or Bible notes" });
+		const c2 = box.createDiv({ cls: "bible-search-adv-in" });
+		if (this.problem) c2.createEl("p", { cls: "bible-search-problem", text: this.problem, attr: { role: "alert" } });
+		new Setting(c2)
+			.setName("Page file")
+			.setDesc("Where the Bible page is in your vault, or will be saved")
+			.addText((t) => t.setPlaceholder(DEFAULT_SETTINGS.htmlPath).setValue(this.data.htmlPath).onChange((v) => { this.data.htmlPath = v; }));
+		const others = c2.createDiv();
+		biblePages(this.app, this.data.htmlPath).then((found) => {
+			for (const path of found) new Setting(others).setName(path).addButton((b) => b.setButtonText("Use this file").onClick(() => this.usePage(path)));
+		}, () => { /* the field above still takes any path */ });
+		c2.createEl("p", { text: "Bible notes of your own are found by themselves when each Bible has a folder under Bible, and each book a folder in that." });
+		const lic = c2.createEl("details", { cls: "bible-search-ref" });
+		lic.createEl("summary", { text: "ESV, NIV, NLT and other licensed Bibles" });
+		lic.createEl("pre", { text: LICENSED_REF.body });
+		checkRow(c2, { value: "note", name: "Write a note with the terminal commands", what: "For people who build the page themselves with Node", checked: this.data.writeSetupNote,
+			onChange: (v) => { this.data.writeSetupNote = v; } });
+	}
+
+	usePage(path) {
+		this.data.htmlPath = path;
+		this.problem = "";
+		this._advOpen = true;
+		this.suggest();
+		this.renderStep();
+	}
+
+	render_extras(c) {
+		c.createEl("h2", { text: "Add anything else?" });
+		c.createEl("p", { cls: "bible-search-mut", text: "You can also add these later, from the page itself." });
+		const list = c.createDiv({ cls: "bible-search-checks" });
+		for (const x of this.shelf().filter((s) => s.kind === "extra")) {
+			if (x.shown) { this.thereRow(list, x); continue; }
+			checkRow(list, { value: x.key, name: x.name, what: x.what, right: x.has ? "In your vault, not shown" : mbText(x.mb), checked: this.data.extras[x.key],
+				onChange: (v) => { this.data.extras[x.key] = v; this.refreshFoot(); } });
+		}
+	}
+
 	pendingDownloads() {
 		return computePending(this.app, this.data.downloads);
 	}
 
-	// Detected presence per content layer, for the Extras step. The two folder-less
-	// layers are present when their source module OR downloaded pack is in the vault —
-	// the same files their builders read.
-	layerStatus() {
-		const v = this.app.vault;
-		const mdCount = (folder) => v.getMarkdownFiles()
-			.filter((f) => f.path.startsWith(folder + "/") && !/^readme$/i.test(f.basename)).length;
-		const packPresent = {
-			onthisday: () =>
-				!!(v.getAbstractFileByPath("tools/data/on-this-day.js") ||
-					v.getAbstractFileByPath(ONTHISDAY_PACK_PATH)),
-			churchhistory: () =>
-				!!(v.getAbstractFileByPath("tools/data/denominations.js") ||
-					v.getAbstractFileByPath(CHURCHHISTORY_PACK_PATH)),
-			// Both halves, same rule readLexiconMeta() applies: counts without the
-			// dictionary beside them would show the tab and then fail to fill it.
-			words: () =>
-				!!(v.getAbstractFileByPath(LEXICON_PACK_PATH) &&
-					v.getAbstractFileByPath(LEXICON_META_PATH)),
-			// Both halves again, matching readCommentaryIndexMeta(): the index without
-			// its counts (or vice versa) would offer a search the page cannot run.
-			commentary: () =>
-				!!(v.getAbstractFileByPath(CMINDEX_PACK_PATH) &&
-					v.getAbstractFileByPath(CMINDEX_META_PATH)),
-			// Present when the vault can draw a map: either sidecar alone still
-			// produces something, but the pack writes both, so both is the state
-			// this reports as done — and the one that stops offering the button.
-			places: () =>
-				!!(v.getAbstractFileByPath(MAPS_PACK_PATH) &&
-					v.getAbstractFileByPath(BASEMAP_PACK_PATH)),
-		};
-		// Plates are not a layer of their own — they ride the Maps toggle — so they
-		// are probed separately and reported as a second line under it.
-		this._platesPresent = !!v.getAbstractFileByPath(PLATES_INDEX_PATH);
-		const out = {};
-		for (const L of CONTENT_LAYERS) {
-			out[L.key] = L.folder ? { present: mdCount(L.folder) > 0, count: mdCount(L.folder) }
-				: { present: packPresent[L.key]() };
-		}
-		return out;
-	}
-
-	render_extras(c) {
-		c.createEl("p", {
-			text:
-				"The Bible is the core. These extra search layers are optional — include the ones you want. " +
-				"Each becomes its own tab; a layer with no content is left out automatically.",
-		});
-		const st = this.layerStatus();
-		for (const L of CONTENT_LAYERS) {
-			const { present, count } = st[L.key];
-			let desc;
-			if (L.key === "articles") {
-				desc = present
-					? `${count} notes in Teaching/.`
-					: "Add teaching notes under Teaching/ and rebuild. Articles can't be bundled — most are copyrighted.";
-			} else if (L.key === "onthisday") {
-				desc = present
-					? "Christian-year calendar data is in this vault."
-					: "Not in this vault yet — download the shareable pack (original blurbs + public data, no copyrighted text).";
-			} else if (L.key === "churchhistory") {
-				desc = present
-					? "Denomination family-tree data is in this vault."
-					: "Not in this vault yet — download the shareable pack (original blurbs + public data, no copyrighted text).";
-			} else if (L.key === "words") {
-				desc = present
-					? "Strong's Hebrew and Greek dictionary is in this vault."
-					: "Not in this vault yet — download Strong's Hebrew and Greek dictionary: every word of the original text, what it means and what the KJV calls it (public domain). About 3 MB, so it is a separate download rather than something every vault carries.";
-			} else if (L.key === "commentary") {
-				// No pack offered here, unlike Words / On This Day / Church History:
-				// the commentary sidecars are built from vendored sources outside the
-				// vault, so an absent layer is a "build it" instruction, not a download.
-				desc = present
-					? "Verse-by-verse commentary is in this vault — searchable, and shown beside the chapter as you read."
-					: "Not in this vault yet — this layer is built from commentary sources rather than downloaded, so there is nothing to fetch here.";
-			} else if (L.key === "places") {
-				desc = present
-					? "The places each verse names, plotted — and the timeline of Bible and church history put where it happened."
-					+ (this._platesPresent ? " Shepherd's 1911 atlas plates are here too." : "")
-					: "Not in this vault yet — download the maps: the places each verse names, plotted on an offline basemap, plus the history timeline put where it happened.";
-			} else if (L.key === "prayers") {
-				desc = present
-					? `${count} notes in Prayers/.`
-					: "Not in this vault yet — download prayers of the church, from the desert fathers to the Reformation, in modern English. They arrive as ordinary notes you can read, edit and link.";
-			} else {
-				desc = present ? `${count} notes in ${L.folder}/.` : `No notes in ${L.folder}/ yet — add some and rebuild.`;
-			}
-			const setting = new Setting(c)
-				.setName(L.label)
-				.setDesc(desc)
-				.addToggle((t) => t.setValue(this.data.layers[L.key]).onChange((v) => { this.data.layers[L.key] = v; }));
-			const packOf = (key) => EXTRA_PACKS.find((p) => p.key === key);
-			/* Two packs live under the Maps toggle, and the second is offered whether
-			   or not the first has been taken: the plates need no basemap (they are
-			   photographs, not projections), so a vault can perfectly well have the
-			   atlas and nothing else. Hiding this until the vector maps arrived would
-			   gate 1911 scans behind a download they do not use. */
-			if (L.key === "places") {
-				if (this._platesPresent) this.offerPackUpdate(setting, packOf("plates"));
-				else this.packButton(setting, packOf("plates"), "Download plates");
-			}
-			// The shareable layers — offer the pack download when absent, its update when not.
-			const pack = packOf(L.key);
-			if (pack && present) this.offerPackUpdate(setting, pack);
-			else if (pack) this.packButton(setting, pack, "Download pack");
-		}
-	}
-
-	// `update` is given for an update. Either way, if files that are there are not as
-	// downloaded, the first press only warns.
-	packButton(setting, pack, label, update) {
-		let warned = false;
-		setting.addButton((b) => {
-			if (pack.tip) b.setTooltip(pack.tip);
-			b.setButtonText(label).onClick(async () => {
-				b.setButtonText("Downloading…").setDisabled(true);
-				try {
-					const n = await this.plugin.installPack(pack, update, warned);
-					// A layer the reader has switched off stays off when its files are updated.
-					if (!update) this.data.layers[pack.key === "plates" ? "places" : pack.key] = true;
-					new Notice(update
-						? `${pack.name} updated.` + (update.kept ? ` ${update.kept} notes were kept, because you changed them.` : "")
-						: pack.done(n));
-					this.renderStep(); // re-detect: now shows as present + on
-				} catch (e) {
-					if (e && e.edited) {
-						warned = true;
-						label = "Replace my version";
-						setting.setDesc(`The ${pack.name} files in this vault were changed, or were not made by this plugin. This replaces them, and what was changed is lost.`);
-						b.setButtonText(label).setDisabled(false);
-						return;
-					}
-					this.packFailed(e, b, label);
-				}
-			});
-		});
-	}
-
-	// Looking at the files takes a moment, so the button joins the row when it is known.
-	offerPackUpdate(setting, pack) {
-		this.plugin.packStates().then((states) => {
-			if (states[pack.key] === "old" || states[pack.key] === "edited") {
-				this.packButton(setting, pack, pack.key === "plates" ? "Update plates" : "Update pack", { kept: 0 });
-			}
-		}, (e) => console.warn("Bible Search: couldn't look at the extras —", e));
-	}
-
-	// A stopped download (see checkStop) is not a failure to tell the reader about.
-	packFailed(e, button, label) {
-		if (!(e && e.stopped)) new Notice(e && e.message ? e.message : String(e), 8000);
-		button.setButtonText(label).setDisabled(false);
-	}
-
-	render_prefs(c) {
-		new Setting(c)
-			.setName("Open notes in a new tab")
-			.setDesc("Keep the search tab in place when a verse or article link is clicked.")
-			.addToggle((t) => t.setValue(this.data.openNotesInNewTab).onChange((v) => { this.data.openNotesInNewTab = v; }));
-	}
-
-	render_finish(c) {
-		const pending = this.pendingDownloads();
-		c.createEl("p", {
-			text: this.mode === "connect"
-				? "Connecting to the existing search file and saving these settings:"
-				: "Ready to finish — this is what happens next:",
-		});
-		const ul = c.createEl("ul");
-		ul.createEl("li", { text: `Search interface file: ${this.data.htmlPath}` });
-		ul.createEl("li", { text: `Open notes in a new tab: ${this.data.openNotesInNewTab ? "yes" : "no"}` });
-		const included = CONTENT_LAYERS.filter((l) => this.data.layers[l.key]).map((l) => l.label);
-		ul.createEl("li", { text: `Extra layers: ${included.length ? included.join(", ") : "none — Bible only"}` });
-		for (const d of pending) {
-			ul.createEl("li", { text: `Download ${d.label}${d.anchor ? " — anchor translation" : ""}` });
-		}
-		if (pending.length || (this.mode === "connect" && this.pageNeedsBuild())) {
-			ul.createEl("li", { text: `Build the search page at "${this.data.htmlPath}" and open it` });
-		}
-		if (this.mode === "create" && this.data.writeSetupNote) {
-			ul.createEl("li", { text: `Checklist note: ${SETUP_NOTE_PATH} (skipped if it already exists)` });
-		}
-	}
-
-	pageNeedsBuild() {
-		return this.plugin.settings.extrasWaiting || JSON.stringify(this.data.layers) !== this._initialLayers;
-	}
-
 	/* ── apply ─────────────────────────────────────────────── */
 
-	// Idempotent: skip any file that already exists, so a re-run or a racing
-	// device sync never overwrites real data. (No write-guard stamp needed —
-	// the plugin's modify-watcher only watches htmlPath, which the wizard only
-	// writes through the build, which the watcher is supposed to see.)
 	async writeIfAbsent(path, content) {
 		await writeIfAbsent(this.app, path, content);
 	}
@@ -3326,7 +3253,7 @@ class OnboardingWizard extends Modal {
 		if (!s.translations.length) {
 			sections.push(
 				"## Import Bible text\n\n" +
-				"Easiest: re-run the setup wizard (command palette → \"Bible Search: Run setup wizard\") and let it\n" +
+				"Easiest: open setup (Settings → Bible Search → Open setup) and let it\n" +
 				"download KJV/BSB/WEB and build the search — no other tools needed. The Node importer\n" +
 				"below does the same from a terminal:\n\n" +
 				"KJV (public domain, except in the UK, where Crown letters patent still control printing) is the anchor — it owns the bare `Ruth 1` stems everything links to.\n" +
@@ -3356,8 +3283,8 @@ class OnboardingWizard extends Modal {
 		);
 		sections.push(
 			"## Open it\n\n" +
-			'Click the book icon in the left ribbon, or Cmd/Ctrl+P → "Open Bible Search".\n' +
-			"If the view opens blank, check Settings → Bible Search → *Search interface file*\n" +
+			'Click the book icon in the left ribbon, or Cmd/Ctrl+P → "Bible Search: Open Bible".\n' +
+			"If the page is not found, check Settings → Bible Search → Advanced → *Page file*\n" +
 			`matches where the build wrote the HTML (currently set to \`${this.data.htmlPath}\`).`
 		);
 
@@ -3370,111 +3297,159 @@ class OnboardingWizard extends Modal {
 		);
 	}
 
-	// The only method that touches disk.
+	// The only method that writes, and only what was ticked.
 	async apply() {
-		const p = this.plugin;
+		const p = this.plugin, s = p.settings, had = this.mode === "connect";
 		try {
-			p.settings.htmlPath = normalizePath(this.data.htmlPath);
-			p.settings.openNotesInNewTab = this.data.openNotesInNewTab;
-			p.settings.layers = { ...this.data.layers };
-			p.settings.onboarded = true;
-			await p.saveSettings();
-			const pending = this.pendingDownloads();
-			if (this.mode === "connect" && !pending.length) {
-				this.finished = true;
-				const changed = this.pageNeedsBuild();
-				const hasText = surveyTranslations(this.app).translations.length > 0;
+			s.htmlPath = normalizePath(this.data.htmlPath);
+			s.onboarded = true;
+			const on = EXTRAS.filter((x) => this.data.extras[x.key] && x.key !== "plates").map((x) => x.key);
+			// An extra that is there but was switched off only has to be shown again.
+			if (on.some((k) => hasExtra(this.app, k) && !layerEnabled(s.layers, k))) s.extrasWaiting = true;
+			s.layers = { ...s.layers, ...Object.fromEntries(on.map((k) => [k, true])) };
+			const fetch = this.toFetch();
+			if (this.data.writeSetupNote) await this.writeIfAbsent(SETUP_NOTE_PATH, this.setupNoteContent());
+			this.finished = true;
+			if (!fetch.length && had && !s.extrasWaiting) {     // nothing new: the page as it is
+				await p.saveSettings();
 				this.close();
 				p.refreshViews();
-				// Extras and layer choices only reach the page through a rebuild. Do it now
-				// when the vault has the Bible text to build from; otherwise say so plainly.
-				if (changed && hasText) {
-					new Notice("Bible Search connected — rebuilding the page to apply your choices.");
-					await p.rebuildIndex();
-				} else {
-					new Notice(changed
-						? "Bible Search connected — run “Rebuild search index” to apply your choices."
-						: "Bible Search connected.", changed ? 8000 : 4000);
-				}
 				await p.activateView();
 				return;
 			}
-
-			const survey = this.surveyVault();
-			if (this.mode === "create" && this.data.writeSetupNote) {
-				await this.writeIfAbsent(SETUP_NOTE_PATH, this.setupNoteContent());
-			}
-			// Only bail to the manual checklist when there is nothing to download
-			// AND no Bible text to build from. With text in the vault (even from an
-			// earlier aborted run), fall through so the template fetch + build always
-			// happen — otherwise the wizard ends with no search page.
-			if (!pending.length && !survey.translations.length) {
-				this.finished = true;
-				this.close();
-				new Notice("Setup saved" + (this.data.writeSetupNote ? ` — follow "${SETUP_NOTE_PATH}" to build the search.` : "."), 6000);
-				if (this.data.writeSetupNote) this.app.workspace.openLinkText(SETUP_NOTE_PATH, "", true);
-				return;
-			}
-
-			// Download + build. `finished` is set now so closing the modal mid-way
-			// doesn't fire the "setup skipped" notice — the work carries on and
-			// announces itself when done. The resume ticket is written first, so if
-			// this run is interrupted (quit, sleep, network), the plugin resumes it
-			// automatically on the next launch.
-			p.settings.setupDownloads = { ...this.data.downloads };
+			// Written first: if this is interrupted (quit, sleep, network), the plugin goes on
+			// with it at the next start.
+			s.setupDownloads = { ...s.setupDownloads, ...Object.fromEntries(fetch.map((x) => [x.kind === "bible" ? x.key : "extra:" + x.key, true])) };
 			await p.saveSettings();
-			this.finished = true;
-			await this.runDownloads(pending);
+			await this.runDownloads();
 		} catch (e) {
-			new Notice("Setup failed: " + (e && e.message ? e.message : e), 8000);
+			const said = plainError(e);
+			this.problem = plainLine(e);
+			this.stepIdx = 0;
+			this.finished = false;
+			console.warn("Bible Search: setup —", said.detail || said.text);
+			this.renderStep();
 		}
 	}
 
-	// Long-running phase: swap the modal to a progress panel, fetch each
-	// translation, make sure the template exists, build, open the view.
-	async runDownloads(pending) {
+	// The window becomes the progress of the plugin's own setup run.
+	async runDownloads() {
+		const run = this.plugin.runSetup((job) => this.watchJob(job));
+		await run;
+	}
+
+	watchJob(job) {
+		if (this._watching !== job) {
+			this._watching = job;
+			this._phase = null;
+			this._watcher = () => this.renderJob(job);
+			job.watch.add(this._watcher);
+			this.finished = true;
+		}
+		this.renderJob(job);
+	}
+
+	renderJob(job) {
+		if (job.outcome === "stopped") { this.close(); return; }
+		const phase = (job.outcome || "going") + (job.canRead ? "+" : "");
+		if (phase !== this._phase) { this._phase = phase; this.drawJob(job); }
+		if (job.outcome) return;
+		this._bar.setAttribute("aria-valuenow", String(Math.round(job.done * 100)));
+		this._fill.style.transform = `scaleX(${job.done})`;
+		job.items.forEach((x, i) => {
+			const words = x.state === "busy" && x.note ? `${JOB_WORDS.busy}, ${x.note}` : JOB_WORDS[x.state];
+			if (this._rows[i].said !== words) { this._rows[i].said = words; this._rows[i].el.setText(words); }
+		});
+		const now = job.items.find((x) => x.state === "busy");
+		const line = now ? `Downloading ${now.name}` : "Making the Bible page";
+		if (this._said !== line) { this._said = line; this._status.setText(line); }
+	}
+
+	drawJob(job) {
 		const c = this.contentEl;
 		c.empty();
-		c.createDiv({ cls: "bible-search-onb-step", text: "Downloading Bible text" });
-		const status = c.createEl("p", { text: "Starting…", attr: { role: "status" } });
-		c.createEl("p", {
-			cls: "setting-item-description",
-			text: "This takes a few minutes per translation. Closing this window won't stop it — a notice appears when everything is ready.",
-		});
-		const setStatus = (t) => { status.setText(t); };
-		const stop = this.plugin.setupStop();
-
-		try {
-			const { built, problems } = await runSetupPipeline(this.app, this.plugin.settings.htmlPath, pending, setStatus, this.plugin.settings.layers, this.plugin.settings, stop);
-			checkStop(stop);
-			await this.plugin.saveSettings();   // persist the template tag/fingerprint
-			this.close();
-			if (problems.length) {
-				// Built, but with gaps — keep the ticket so the next launch resumes.
-				new Notice(
-					`Bible Search built, but some downloads didn't finish (${problems.join("; ")}). ` +
-					"It will resume automatically on the next launch — finished files are kept.",
-					12000
-				);
-			} else {
-				this.plugin.settings.setupDownloads = null;
-				await this.plugin.saveSettings();
-				new Notice(
-					`Bible Search ready — ${built.verses.toLocaleString()} verses across ${built.translations.join(", ")}.`,
-					8000
-				);
+		const body = c.createDiv({ cls: "bible-search-setup-body" });
+		const read = (parent, text, cls) => parent.createEl("button", { text, cls }).addEventListener("click", async () => { this.close(); await this.plugin.activateView(); });
+		if (job.outcome) {
+			const ok = job.outcome === "done", said = ok ? null : plainError(job.error);
+			const box = body.createDiv({ cls: "bible-search-state" });
+			setIcon(box.createDiv({ cls: "bible-search-state-icon" }), ok ? "check" : said.offline ? "wifi-off" : "alert-triangle");
+			box.createEl("h2", { text: ok ? "Your Bible is ready" : said.title });
+			box.createEl("p", { attr: { role: "status" }, text: ok ? "It works without internet from now on."
+				: said.title === "Not changed" ? said.text
+				: said.offline ? (job.canRead ? "What you have is saved. The rest can carry on from here when you are back online." : "Nothing is lost. It can carry on from here when you are back online.")
+				: said.text + (job.canRead ? " What you have is saved, and the rest carries on from here." : " It carries on from here.") });
+			for (const n of job.notes) box.createEl("p", { text: n });
+			if (!ok) {
+				const left = job.items.filter((x) => x.state !== "ready" && x.state !== "kept").map((x) => x.name);
+				if (left.length) box.createEl("p", { cls: "bible-search-mut", text: `Still to come: ${andList(left)}.` });
 			}
-			this.plugin.refreshViews();
-			await this.plugin.activateView();
-		} catch (e) {
-			// Cancelled or disabled: whoever did it has said so, and nothing is left to report.
-			if (e && e.stopped) { this.close(); return; }
-			// Ticket stays set: the next launch picks this up automatically.
-			const msg = e && e.message ? e.message : String(e);
-			setStatus("Failed: " + msg);
-			new Notice("Bible setup didn't finish: " + msg + " — it resumes automatically on the next launch; finished files are kept.", 10000);
+			const acts = box.createDiv({ cls: "bible-search-acts" });
+			if (ok) read(acts, "Start reading", "mod-cta");
+			else {
+				acts.createEl("button", { text: "Try again", cls: "mod-cta" }).addEventListener("click", () => this.runDownloads());
+				if (job.canRead) read(acts, "Read what I have");
+				if (said.detail) {
+					const d = box.createEl("details", { cls: "bible-search-ref" });
+					d.createEl("summary", { text: "Details for a report" });
+					d.createEl("pre", { text: said.detail });
+				}
+			}
+			return;
 		}
+		body.createEl("h2", { text: "Downloading" });
+		body.createEl("p", { cls: "bible-search-mut", text: job.canRead ? "You can read now. The rest carries on by itself." : "You can start reading as soon as the first Bible is ready." });
+		this._status = body.createEl("p", { cls: "bible-search-sr", attr: { role: "status" } });
+		this._said = "";
+		this._bar = body.createDiv({ cls: "bible-search-bar", attr: { role: "progressbar", "aria-label": "Download", "aria-valuemin": "0", "aria-valuemax": "100" } });
+		this._fill = this._bar.createDiv();
+		this._rows = job.items.map((x) => {
+			const row = body.createDiv({ cls: "bible-search-prog" });
+			row.createEl("span", { text: x.name });
+			return { el: row.createEl("span"), said: null };
+		});
+		body.createEl("p", { cls: "bible-search-small", text: "You can close this window. The download carries on." });
+		const foot = c.createDiv({ cls: "bible-search-setup-foot" });
+		foot.createEl("button", { text: "Stop" }).addEventListener("click", () => this.plugin.askToStop());
+		if (job.canRead) read(foot, "Start reading", "mod-cta");
 	}
+}
+
+/* The vault's Bible pages other than the one in use: HTML files this plugin made. */
+async function biblePages(app, except) {
+	const found = [];
+	for (const f of app.vault.getFiles().filter((x) => x.extension === "html" && x.path !== normalizePath(except || "") && !/template/i.test(x.name)).slice(0, 20)) {
+		try { if (isSearchPage(await app.vault.cachedRead(f))) found.push(f.path); } catch (e) { /* not readable now: not offered */ }
+	}
+	return found.slice(0, 5);
+}
+
+// "I moved it myself": says where the page is now.
+class PagePicker extends Modal {
+	constructor(app, plugin) { super(app); this.app = app; this.plugin = plugin; }
+	onOpen() {
+		this.titleEl.setText("Where is the Bible page?");
+		const c = this.contentEl;
+		let typed = this.plugin.settings.htmlPath;
+		const said = c.createEl("p", { cls: "bible-search-problem", attr: { role: "alert" } });
+		const use = async (path) => {
+			path = normalizePath(path.trim());
+			const there = this.app.vault.getAbstractFileByPath(path) instanceof TFile;
+			const bad = there ? await pagePathProblem(this.app, path) : `There is no file at “${path}”.`;
+			if (bad) { said.setText(bad); return; }
+			this.plugin.settings.htmlPath = path;
+			await this.plugin.saveSettings();
+			this.close();
+			this.plugin.refreshViews();
+		};
+		const list = c.createDiv();
+		biblePages(this.app, "").then((found) => {
+			if (!found.length) list.createEl("p", { text: "No Bible page was found in this vault. If you know where it is, type its path." });
+			for (const path of found) new Setting(list).setName(path).addButton((b) => b.setButtonText("Use this file").onClick(() => use(path)));
+		}, () => { /* the field below still works */ });
+		new Setting(c).setName("Another file").addText((t) => t.setValue(typed).onChange((v) => { typed = v; })).addButton((b) => b.setButtonText("Use").onClick(() => use(typed)));
+	}
+	onClose() { this.contentEl.empty(); }
 }
 
 /* Opening a passage from outside — api.openPassage() and obsidian://bible-search —
@@ -3532,7 +3507,7 @@ class BibleSearchView extends ItemView {
 	}
 
 	getDisplayText() {
-		return "Bible Search";
+		return "Bible";
 	}
 
 	getIcon() {
@@ -3560,22 +3535,41 @@ class BibleSearchView extends ItemView {
 		this.fitObserver = null;
 		this.releaseBlob();
 
-		const showError = (title, detail) => {
-			const box = container.createDiv({ cls: "bible-search-error" });
-			box.createEl("h3", { text: title });
-			for (const line of detail) box.createEl("p", { text: line });
+		// A page that is not there, said plainly, with what to do about it.
+		const showState = (icon, title, lines, acts, detail) => {
+			const box = container.createDiv({ cls: "bible-search-state is-page" });
+			setIcon(box.createDiv({ cls: "bible-search-state-icon" }), icon);
+			box.createEl("h2", { text: title });
+			for (const line of lines) box.createEl("p", { text: line });
+			const row = box.createDiv({ cls: "bible-search-acts" });
+			acts.forEach(([label, act], i) => {
+				const b = row.createEl("button", { text: label, cls: i ? "" : "mod-cta" });
+				b.addEventListener("click", async () => { b.disabled = true; try { await act(b); } finally { b.disabled = false; } });
+			});
+			if (detail) {
+				const d = box.createEl("details", { cls: "bible-search-ref" });
+				d.createEl("summary", { text: "Details for a report" });
+				d.createEl("pre", { text: detail });
+			}
 			// No frame is coming, so a passage waiting on one is told why now — and
 			// the next one to ask tries the page again (see pageWindow).
 			this.renderFailed = true;
-			this.settlePage(new Error(`${title} — ${detail[0]}`));
+			this.settlePage(new Error(`${title}. ${lines[0]}`));
 		};
 
 		const path = this.plugin.settings.htmlPath;
 		const file = this.app.vault.getAbstractFileByPath(path);
 		if (!(file instanceof TFile)) {
-			showError("Bible Search file not found", [
-				`Looked for: ${path}`,
-				"Set the correct path in Settings → Bible Search, or regenerate the file.",
+			const busy = this.plugin.job && !this.plugin.job.outcome;
+			if (busy || !surveyTranslations(this.app).translations.length) {
+				showState("book-open", busy ? "Your Bible is on its way" : "No Bible here yet",
+					[busy ? "The page opens here when the first Bible is ready." : "Choose a Bible and it is saved in this vault, to read and search offline."],
+					[[busy ? "Show the download" : "Set up", () => new OnboardingWizard(this.app, this.plugin).open()]]);
+				return;
+			}
+			showState("file-warning", "The Bible page file is missing", ["It may have been moved or deleted. Your Bibles, highlights and notes are safe."], [
+				["Put it back", async (b) => { b.setText("Putting it back…"); if (!(await this.plugin.rebuildIndex())) b.setText("Put it back"); }],
+				["I moved it myself", () => new PagePicker(this.app, this.plugin).open()],
 			]);
 			return;
 		}
@@ -3599,10 +3593,8 @@ class BibleSearchView extends ItemView {
 				// On an iCloud vault a 20 MB file can be evicted/undownloaded — surface it
 				// rather than leaving a blank pane. (Only if we're still the live render.)
 				if (gen === this.renderGen) {
-					showError("Couldn't load Bible Search", [
-						String(e && e.message ? e.message : e),
-						"The file may still be syncing from iCloud. Try again in a moment, or rebuild it.",
-					]);
+					showState("file-warning", "The Bible page can’t be opened yet", ["It may still be syncing to this device. Your highlights and notes are safe."],
+						[["Try again", () => this.render()], ["Make it again", () => this.plugin.rebuildIndex()]], String((e && e.message) || e));
 				}
 				return;
 			}
@@ -3728,11 +3720,14 @@ class BibleSearchView extends ItemView {
 				const p = normalizePath(`${DATA_PATH}/${id}.json`);
 				const f = this.app.vault.getAbstractFileByPath(p);
 				if (!(f instanceof TFile)) {
-					throw new Error(`${payloadLabel(id)} not found at "${p}" — it may still be syncing from iCloud. Run "Rebuild search index" if it never appears.`);
+					throw forReader(`${payloadLabel(id)} could not be found in this vault. It may still be syncing. If it does not come, refresh the Bible page from the settings.`);
 				}
 				// readBinary + decode: the string is handed to the page and parsed
 				// once there — no copy lingering in Obsidian's read cache.
-				return new TextDecoder().decode(await this.app.vault.readBinary(f));
+				let bytes;
+				try { bytes = await this.app.vault.readBinary(f); }
+				catch (e) { console.warn("Bible Search:", e); throw forReader(`${payloadLabel(id)} could not be read. It may still be syncing. Try again in a moment.`); }
+				return new TextDecoder().decode(bytes);
 			};
 
 			// The map links a place to its note only where there is one. Yes or no, for a
@@ -3748,6 +3743,34 @@ class BibleSearchView extends ItemView {
 				setting.open();
 				setting.openTabById(this.plugin.manifest.id);
 			};
+
+			/* Bibles and extras, where a reader looks for them. The page says a name from the
+			   list it was given, and nothing else: no path, no address. Adding is the reader's
+			   press on a button that shows the size; removing is asked again in Obsidian's own
+			   window. A page made before these never calls them, and a page without them says
+			   where the settings are. */
+			const known = (key) => (typeof key === "string" ? shelfOf(this.app, this.plugin.settings).find((x) => x.key === key && !x.own) : null);
+			const outcome = async (act) => {
+				try { return { done: (await act()) !== false, message: "" }; }
+				catch (e) {
+					if (e && e.stopped) return { done: false, message: "" };
+					console.warn("Bible Search:", e);
+					return { done: false, message: plainLine(e) + (e && e.edited ? " You can replace them in the settings." : "") };
+				}
+			};
+			win.bibleSearchShelf = () => JSON.stringify(shelfOf(this.app, this.plugin.settings).filter((x) => !x.own)
+				.map((x) => ({ kind: x.kind, key: x.key, name: x.name, size: mbText(x.mb), has: x.has, shown: x.shown })));
+			win.bibleSearchAdd = async (key, say) => {
+				const x = known(key);
+				if (!x) return { done: false, message: "" };
+				const tell = (m) => { try { if (typeof say === "function") say(String(m)); } catch (e) { /* page gone — fine */ } };
+				return outcome(() => (x.kind === "bible" ? this.plugin.addBible(x.key, tell) : this.plugin.addExtra(x.key, { say: tell })));
+			};
+			win.bibleSearchRemove = async (key) => {
+				const x = known(key);
+				return x ? outcome(() => this.plugin.askToRemove(x.key)) : { done: false, message: "" };
+			};
+			win.bibleSearchRefresh = async () => ({ done: await this.plugin.rebuildIndex(), message: "" });
 
 			/* The reader's own marks — highlights, bookmarks and verse notes — are the
 			   one thing that travels the other way, out of the page and into the vault.
@@ -3890,402 +3913,274 @@ class BibleSearchSettingTab extends PluginSettingTab {
 	 * directly. Two of our controls don't fit that shape, so both hooks are
 	 * overridden rather than partially relied on:
 	 *
-	 *  - the layer toggles live nested under `settings.layers`, addressed here
-	 *    through a "layer:<key>" pseudo-key;
+	 *  - the layer toggles live nested under `settings.layers`: one by one as
+	 *    "layer:<key>", and the four kinds of the reader's own notes together
+	 *    as "ownNotes";
 	 *  - htmlPath has to be normalized on the way in (the modify-event filter
 	 *    compares against file.path, which is always normalized) and then
 	 *    carried into any open view. */
 	getControlValue(key) {
+		if (key === "ownNotes") return OWN_NOTES.some((k) => layerEnabled(this.plugin.settings.layers, k));
 		if (key.startsWith("layer:")) return layerEnabled(this.plugin.settings.layers, key.slice(6));
 		return this.plugin.settings[key];
 	}
 
 	async setControlValue(key, value) {
-		if (key.startsWith("layer:")) {
-			this.plugin.settings.layers = { ...this.plugin.settings.layers, [key.slice(6)]: !!value };
-		} else if (key === "htmlPath") {
-			this.plugin.settings.htmlPath = normalizePath(String(value).trim() || DEFAULT_SETTINGS.htmlPath);
-		} else {
-			this.plugin.settings[key] = value;
-		}
+		const s = this.plugin.settings;
+		const layers = key === "ownNotes" ? OWN_NOTES : key.startsWith("layer:") ? [key.slice(6)] : null;
+		if (layers) s.layers = { ...s.layers, ...Object.fromEntries(layers.map((k) => [k, !!value])) };
+		else if (key === "htmlPath") s.htmlPath = normalizePath(String(value).trim() || DEFAULT_SETTINGS.htmlPath);
+		else s[key] = value;
 		await this.plugin.saveSettings();
 		if (key === "htmlPath") this.plugin.refreshViews(); // already debounced
+		if (layers) this.plugin.buildSoon();
 	}
 
-	/* Declarative settings (Obsidian 1.13+). Returning definitions instead of
-	 * building the DOM is what puts every row into the global settings search —
-	 * `name`, `desc` and `aliases` are the indexed fields, so the prose blocks
-	 * that used to be bare <p> elements are now real rows and searchable too.
-	 *
-	 * Re-run on every render, so the vault-derived counts and the found/missing
-	 * status below are recomputed rather than frozen at load. Rows whose
-	 * visibility depends on plugin state use the `visible` callback form so
-	 * this.update() can re-evaluate them without a full settings reopen. */
+	/* Declarative settings (Obsidian 1.13+). Returning definitions instead of building the
+	 * DOM is what puts every row into the global settings search. Re-run on every render, so
+	 * what is in the vault is looked at again each time rather than frozen at load. */
 	getSettingDefinitions() {
 		const has = (p) => !!this.app.vault.getAbstractFileByPath(p);
-		const mdCount = (folder) => this.app.vault.getMarkdownFiles()
-			.filter((f) => f.path.startsWith(folder + "/") && !/^readme$/i.test(f.basename)).length;
-		const packPresent = {
-			onthisday: () =>
-				!!(this.app.vault.getAbstractFileByPath("tools/data/on-this-day.js") ||
-					this.app.vault.getAbstractFileByPath(ONTHISDAY_PACK_PATH)),
-			churchhistory: () =>
-				!!(this.app.vault.getAbstractFileByPath("tools/data/denominations.js") ||
-					this.app.vault.getAbstractFileByPath(CHURCHHISTORY_PACK_PATH)),
-			// Both halves, same rule readLexiconMeta() applies — see the wizard twin.
-			words: () =>
-				!!(this.app.vault.getAbstractFileByPath(LEXICON_PACK_PATH) &&
-					this.app.vault.getAbstractFileByPath(LEXICON_META_PATH)),
-			// Ditto readCommentaryIndexMeta() — index and counts, or neither.
-			commentary: () =>
-				!!(this.app.vault.getAbstractFileByPath(CMINDEX_PACK_PATH) &&
-					this.app.vault.getAbstractFileByPath(CMINDEX_META_PATH)),
-			// Both map sidecars — see the wizard twin.
-			places: () =>
-				!!(this.app.vault.getAbstractFileByPath(MAPS_PACK_PATH) &&
-					this.app.vault.getAbstractFileByPath(BASEMAP_PACK_PATH)),
-		};
-		const layerDesc = (L) => {
-			const n = L.folder ? mdCount(L.folder) : 0;
-			return L.folder
-				? (n ? `${n} note${n === 1 ? "" : "s"} in ${L.folder}/` : `No notes in ${L.folder}/ yet`)
-				: (packPresent[L.key]() ? `${L.label} data found in this vault` : `No ${L.label} data in this vault yet`);
-		};
-		// Braces, not a concise arrow: a `render` callback may return a cleanup
-		// function, so it must not accidentally return the Setting that
-		// addButton() hands back.
-		const rebuildButton = (setting) => {
-			setting.addButton((b) => b.setButtonText("Rebuild now").setCta().onClick(() => this.plugin.rebuildIndex()));
-		};
-		// A row rendered as a full-width block (a <pre> or a <details>) rather
-		// than the usual info/control split.
+		// A row drawn as one full-width block (a <pre>) rather than the usual two halves.
 		const blockRow = (setting, build) => {
 			const el = setting.settingEl;
 			el.empty();
 			el.addClass("bible-search-block-row");
 			build(el);
 		};
-
 		const hasBuilder = has("Bible/build-bible-search.js");
-		const docs = DOCS.filter((doc) => has(doc.path));
-		const status = has(this.plugin.settings.htmlPath)
-			? "Found — this tab reloads itself whenever the file is rebuilt."
-			: `Missing at "${this.plugin.settings.htmlPath}" — build it, or correct the path above.`;
+		const shelf = shelfOf(this.app, this.plugin.settings);
+		const bibles = shelf.filter((x) => x.kind === "bible");
+		const mine = bibles.filter((x) => x.has || x.part).map((x) => x.key);
+		// What the page opens with when no choice was made: the first in its own order.
+		const reading = mine.includes(readingPref("bs-trans")) ? readingPref("bs-trans") : PREFERRED.find((k) => mine.includes(k)) || mine[0];
+		const own = OWN_NOTES.map((k) => CONTENT_LAYERS.find((l) => l.key === k)).filter((l) => countNotes(this.app, l.folder));
+		const button = (label, act, cta) => (setting) => {
+			setting.addButton((b) => { b.setButtonText(label).onClick(act); if (cta) b.setCta(); });
+		};
+		const choices = (label, now, list, pick) => (setting) => {
+			const box = setting.controlEl.createDiv({ cls: "bible-search-seg", attr: { role: "group", "aria-label": label } });
+			const keys = list.map(([value, text]) => {
+				const b = box.createEl("button", { text, attr: { type: "button", "aria-pressed": String(value === now) } });
+				b.addEventListener("click", () => { for (const [k, v] of keys) k.setAttribute("aria-pressed", String(v === value)); pick(value); });
+				return [b, value];
+			});
+		};
 
+		this.containerEl?.addClass?.("bible-search-settings");   // 1.13 draws the rows itself
 		return [
 			{
 				type: "group",
-				heading: "Interface",
 				items: [
-					{
-						name: "Search interface file",
-						desc: "Vault path to the generated Bible Search HTML.",
-						aliases: ["html", "path", "file", "interface"],
-						control: {
-							type: "text",
-							key: "htmlPath",
-							placeholder: DEFAULT_SETTINGS.htmlPath,
-							defaultValue: DEFAULT_SETTINGS.htmlPath,
-						},
-					},
-					{
-						name: "Open notes in a new tab",
-						desc: "Keep the search tab in place when a verse or article link is clicked.",
-						aliases: ["tab", "link", "verse"],
-						control: {
-							type: "toggle",
-							key: "openNotesInNewTab",
-							defaultValue: DEFAULT_SETTINGS.openNotesInNewTab,
-						},
-					},
+					{ name: "Text size", desc: "Also in the page, under Reading options", aliases: ["font", "bigger", "smaller", "zoom"], render: (setting) => this.sizeRow(setting) },
+					{ name: "Translation to start with", aliases: ["Bible", "version", "default"], visible: () => mine.length > 1,
+						render: choices("Translation to start with", reading, mine.map((k) => [k, k]), (k) => { setReadingPref(this.plugin, "bs-trans", k); this.rerender(); }) },
+					{ name: "Colours", aliases: ["theme", "dark", "light", "colors"],
+						render: choices("Colours", readingPref("bs-theme") || "", [["", "Follow Obsidian"], ["light", "Light"], ["dark", "Dark"]], (k) => setReadingPref(this.plugin, "bs-theme", k || null)) },
+					{ name: "Open notes in a new tab", aliases: ["tab", "link"], control: { type: "toggle", key: "openNotesInNewTab", defaultValue: DEFAULT_SETTINGS.openNotesInNewTab } },
 				],
 			},
+			{ type: "group", heading: "Bibles", items: bibles.map((x) => ({ name: x.name, desc: x.key === reading ? "The one you are reading" : x.own ? x.what : x.part ? "Partly in your vault" : "",
+				aliases: ["Bible", "translation", x.key], render: (setting) => this.shelfRow(setting, x, x.key === reading) })) },
+			{ type: "group", heading: "Extras", items: shelf.filter((x) => x.kind === "extra").map((x) => ({ name: x.name, desc: x.what, aliases: ["extra", "download"], render: (setting) => this.shelfRow(setting, x) })) },
+			{ type: "group", heading: "Your own notes", items: [{ name: "Topics, questions, history and articles",
+				desc: own.length ? `Shown under Explore: ${andList(own.map((l) => `${countNotes(this.app, l.folder)} in ${l.folder}`))}` : "Shown under Explore when your vault has them, in folders named Topics, FAQ, Bible History and Teaching",
+				aliases: ["notes", "articles", "FAQ"], control: { type: "toggle", key: "ownNotes", defaultValue: true } }] },
 			{
 				type: "group",
-				heading: "Content layers",
+				heading: "Help",
 				items: [
-					{
-						name: "How content layers work",
-						desc:
-							"The Bible is always searchable. Turn an extra layer off to leave it out of the " +
-							"built page — its tab disappears and the file gets a little smaller. A layer with no " +
-							"content is skipped automatically. Rebuild for changes to take effect.",
-					},
-					...CONTENT_LAYERS.map((L) => ({
-						name: L.label,
-						desc: layerDesc(L),
-						aliases: ["layer", "content"],
-						control: { type: "toggle", key: `layer:${L.key}`, defaultValue: true },
-					})),
-					{
-						name: "Apply layer changes",
-						desc: "Changes apply the next time the page is built.",
-						aliases: ["rebuild"],
-						render: rebuildButton,
-					},
-				],
-			},
-			{
-				type: "group",
-				heading: "Rebuilding",
-				items: [
-					{
-						name: "Rebuild the search index",
-						desc:
-							"The interface is generated from the vault: Bible full text plus every article under Teaching/. " +
-							`Rebuild after adding or editing content. ${status}`,
-						aliases: ["rebuild", "index", "generate"],
-						render: rebuildButton,
-					},
-					// The terminal path is only advertised when the Node builder actually
-					// ships in this vault — a slim clone (enrichment kit parked) skips it.
-					{
-						name: "Rebuild from the terminal instead",
-						desc:
-							"The Node builder produces the same page." +
-							(has("tools/gen-hubs.js")
-								? " It pairs with the enrichment generators (cross-references, hubs, commentary)."
-								: "") +
-							" Run from the vault root.",
-						aliases: ["terminal", "node", "cli", "command"],
-						visible: () => hasBuilder,
-						render: (setting) => {
-							// Selects the command text rather than writing it to the clipboard.
-							// The plugin deliberately touches NO clipboard API: it never needs to
-							// read one, and writing one made the community-directory scan report
-							// clipboard access for what is a convenience button. Selecting hands
-							// the copy to the OS, where the user is already in control of it — and
-							// it works on Obsidian iOS, where navigator.clipboard is often blocked
-							// in WKWebView and the old button silently failed.
-							setting.addButton((btn) =>
-								btn.setButtonText("Select command").onClick(() => {
-									const pre = setting.settingEl.parentElement?.querySelector(".bible-search-cmd");
-									if (!pre) return;
-									const sel = window.getSelection();
-									if (!sel) return;
-									const range = document.createRange();
-									range.selectNodeContents(pre);
-									sel.removeAllRanges();
-									sel.addRange(range);
-									new Notice("Rebuild command selected — copy it with your usual shortcut.");
-								})
-							);
-						},
-					},
-					{
-						name: "Rebuild command",
-						searchable: false,
-						visible: () => hasBuilder,
-						render: (setting) => {
-							blockRow(setting, (el) => el.createEl("pre", { cls: "bible-search-cmd", text: REBUILD_CMD }));
-						},
-					},
-				],
-			},
-			// Only the docs this vault actually has — nothing advertised as "(missing)".
-			{
-				type: "group",
-				heading: "Documentation",
-				visible: () => docs.length > 0,
-				items: [
-					{
-						name: "How folder documentation works",
-						desc:
-							"Each folder documents the shape its content must take. Get the shape right and the " +
-							"content is picked up on the next rebuild — no configuration here.",
-					},
-					...docs.map((doc) => ({
-						name: doc.name,
-						desc: doc.desc,
-						aliases: ["docs", "documentation"],
-						render: (setting) => {
-							setting.addButton((btn) => btn.setButtonText(doc.path).onClick(() => this.openDoc(doc.path)));
-						},
-					})),
-				],
-			},
-			{
-				type: "group",
-				heading: "Quick reference",
-				items: QUICK_REF.map((ref) => ({
-					name: ref.title,
-					aliases: ["reference", "syntax", "cheatsheet"],
-					render: (setting) => {
-						blockRow(setting, (el) => {
-							const details = el.createEl("details", { cls: "bible-search-ref" });
-							details.createEl("summary", { text: ref.title });
-							details.createEl("pre", { text: ref.body });
-						});
-					},
-				})),
-			},
-			{
-				type: "group",
-				heading: "Setup",
-				items: [
-					{
-						name: "Setup wizard",
-						desc: "Re-run the first-run wizard — locate the search file (or plan the build on a fresh vault) and set preferences.",
-						aliases: ["wizard", "onboarding", "first run"],
-						render: (setting) => {
-							setting.addButton((btn) =>
-								btn.setButtonText("Run setup wizard").onClick(() => new OnboardingWizard(this.app, this.plugin).open())
-							);
-						},
-					},
-					// An unfinished setup resumes on every launch — roughly 1,200 chapter
-					// fetches per translation. Without this there was no way to say "stop,
-					// I don't want that translation after all" short of re-running the
-					// wizard and unticking every download, which nobody would guess.
-					{
-						name: "Unfinished setup",
-						desc: "A translation download didn't finish, so it resumes each time Obsidian starts. Cancel it to stop — anything already downloaded stays in your vault.",
-						aliases: ["cancel", "resume", "download"],
+					{ name: "Set up again", desc: "Choose Bibles and extras, step by step", aliases: ["wizard", "first run", "install"], render: button("Open setup", () => new OnboardingWizard(this.app, this.plugin).open()) },
+					// An unfinished setup goes on at every start, so there is a way to say stop.
+					{ name: "Unfinished download", desc: "It carries on each time Obsidian starts. What is already here stays when you cancel it.", aliases: ["cancel", "resume"],
 						visible: () => !!this.plugin.settings.setupDownloads,
 						render: (setting) => {
-							setting.addButton((btn) =>
-								destructive(btn.setButtonText("Cancel unfinished setup"))
-									.onClick(() => this.confirmCancelSetup())
-							);
-						},
-					},
+							setting.addButton((b) => b.setButtonText("Carry on now").onClick(() => { const w = new OnboardingWizard(this.app, this.plugin); w.open(); w.runDownloads(); }));
+							setting.addButton((b) => destructive(b.setButtonText("Cancel it")).onClick(() => this.confirmCancelSetup()));
+						} },
+					{ name: "Report a problem or ask for a feature", desc: "Opens a form in your browser", aliases: ["bug", "feedback", "support", "issue"], render: button("Open form", () => window.open(FEEDBACK_URL, "_blank")) },
+					{ name: "Support the plugin", desc: "Bible Search is free, with nothing locked. A gift is welcome.", aliases: ["donate", "paypal", "tip", "sponsor"], render: button("Donate", () => window.open(SUPPORT_URL, "_blank")) },
 				],
 			},
 			{
-				type: "group",
-				heading: "Support",
+				type: "page",
+				name: "Advanced",
+				desc: "The page file, refreshing it, and building it yourself",
 				items: [
-					{
-						name: "Support the plugin",
-						desc:
-							"Bible Search is free, offline and has no account behind it — no subscription, no ads, " +
-							"nothing tracked. If it's become part of how you study and you'd like to help keep it " +
-							"going, a one-off gift is welcome. Nothing in the plugin is locked behind it.",
-						aliases: ["support", "donate", "donation", "paypal", "tip", "contribute", "give", "sponsor"],
+					{ name: "Page file", desc: "Where the Bible page is saved in your vault", aliases: ["html", "path", "file"], control: { type: "text", key: "htmlPath", placeholder: DEFAULT_SETTINGS.htmlPath, defaultValue: DEFAULT_SETTINGS.htmlPath } },
+					{ name: "Refresh the Bible page", desc: "Use this if new notes do not show up", aliases: ["rebuild", "index", "generate"], render: button("Refresh", () => this.plugin.rebuildIndex()) },
+					{ name: "Commentary", desc: "Shown beside the chapter and under Explore", visible: () => hasExtra(this.app, "commentary"), control: { type: "toggle", key: "layer:commentary", defaultValue: true } },
+					// Only where the Node builder is in the vault.
+					{ name: "Build from the terminal", desc: "Makes the same page. Run it from the vault's folder.", aliases: ["terminal", "node", "command"], visible: () => hasBuilder,
 						render: (setting) => {
-							setting.addButton((btn) =>
-								btn
-									.setButtonText("Support via PayPal")
-									.onClick(() => window.open(SUPPORT_URL, "_blank"))
-							);
-						},
-					},
-				],
-			},
-			{
-				type: "group",
-				heading: "Feedback",
-				items: [
-					{
-						name: "Report a bug or request a feature",
-						desc: "Opens a Google Form in your browser. Say what you expected, what happened, and which vault folder it involved.",
-						aliases: ["bug", "feedback", "feature", "request", "report", "support", "issue"],
-						render: (setting) => {
-							setting.addButton((btn) =>
-								btn
-									.setButtonText("Open feedback form")
-									.setCta()
-									.onClick(() => window.open(FEEDBACK_URL, "_blank"))
-							);
-						},
-					},
+							// Selects the command rather than writing to the clipboard: the plugin
+							// touches no clipboard API, and on iOS writing is often blocked.
+							setting.addButton((b) => b.setButtonText("Select command").onClick(() => {
+								const pre = setting.settingEl.parentElement?.querySelector(".bible-search-cmd"), sel = window.getSelection();
+								if (!pre || !sel) return;
+								const range = document.createRange();
+								range.selectNodeContents(pre);
+								sel.removeAllRanges();
+								sel.addRange(range);
+								new Notice("Command selected. Copy it with your usual shortcut.");
+							}));
+						} },
+					{ name: "Command", searchable: false, visible: () => hasBuilder, render: (setting) => { blockRow(setting, (el) => el.createEl("pre", { cls: "bible-search-cmd", text: REBUILD_CMD })); } },
+					...DOCS.filter((d) => has(d.path)).map((d) => ({ name: d.name, desc: d.desc, aliases: ["documentation"], render: button("Open", () => this.openDoc(d.path)) })),
 				],
 			},
 		];
 	}
 
-	// Cancelling throws away the resume ticket for good — the only record of
-	// which translations were still owed — so it asks first rather than firing
-	// off the back of a single click.
-	confirmCancelSetup() {
-		const title = "Cancel unfinished setup?";
-		const body =
-			"Downloading stops now and won't be resumed. Anything already downloaded stays in your vault, " +
-			"and you can finish the rest at any time by running the setup wizard again.";
-		const commit = async () => {
-			this.plugin.stopSetup();
-			this.plugin.settings.setupDownloads = null;
-			await this.plugin.saveSettings();
-			new Notice("Bible Search: setup cancelled. Run the wizard when you want to finish it.");
-			this.rerender(); // re-evaluates `visible`, dropping the row
+	sizeRow(setting) {
+		const box = setting.controlEl.createDiv({ cls: "bible-search-size" });
+		const step = (by, label, cls) => {
+			const b = box.createEl("button", { text: "A", cls, attr: { type: "button", "aria-label": label } });
+			b.addEventListener("click", () => {
+				const i = Math.min(TEXT_SIZES.length - 1, Math.max(0, TEXT_SIZES.indexOf(textSize()) + by));
+				setReadingPref(this.plugin, "bs-size", TEXT_SIZES[i]);
+				out.setText(String(textSize()));
+			});
+			return b;
 		};
-
-		if (typeof ConfirmationModal === "function") {
-			const modal = new ConfirmationModal(this.app);
-			modal.setTitle(title);
-			modal.setContent(body);
-			modal.addCancelButton("Keep it");
-			modal.addButton((btn) => destructive(btn.setButtonText("Cancel setup")).setCta().onClick(commit));
-			modal.open();
-			return;
-		}
-
-		// Pre-1.13: the same dialog, hand-built. titleEl/contentEl and Setting's
-		// button row are all long-standing API.
-		const modal = new Modal(this.app);
-		modal.titleEl.setText(title);
-		modal.contentEl.createEl("p", { text: body });
-		new Setting(modal.contentEl)
-			.addButton((btn) => btn.setButtonText("Keep it").onClick(() => modal.close()))
-			.addButton((btn) =>
-				destructive(btn.setButtonText("Cancel setup"))
-					.setCta()
-					.onClick(() => {
-						modal.close();
-						commit();
-					})
-			);
-		modal.open();
+		step(-1, "Smaller text", "is-small");
+		const out = box.createEl("output", { text: String(textSize()) });
+		step(1, "Larger text", "is-large");
 	}
 
-	// this.update() is the 1.13 way to re-evaluate `visible` in place; older
-	// builds have no such hook, so they just re-run display().
+	/* One Bible or extra: there, with a way to remove it; or not there, with its size. */
+	shelfRow(setting, x, reading) {
+		const c = setting.controlEl;
+		if (!x.has) {
+			if (x.kind === "bible") this.actButton(setting, `${x.part ? "Get the rest" : "Download"}, ${mbText(x.mb)}`, `Download ${x.name}, ${mbText(x.mb)}`, (say) => this.plugin.addBible(x.key, say));
+			else this.packButton(setting, x, `Download, ${mbText(x.mb)}`);
+			return;
+		}
+		const there = c.createEl("span", { cls: "bible-search-there" });
+		if (x.shown) setIcon(there.createEl("span"), "check");
+		there.appendText(x.shown ? "In your vault" : "In your vault, not shown");
+		if (x.kind === "extra") this.offerPackUpdate(setting, x);
+		if (!x.shown) { this.actButton(setting, "Show", `Show ${x.name}`, (say) => this.plugin.addExtra(x.key, { say })); return; }
+		if (!reading && !x.own) this.actButton(setting, "Remove", `Remove ${x.name}`, () => this.plugin.askToRemove(x.key));
+	}
+
+	// A button that works: it says what it is doing, and what went wrong if it did.
+	actButton(setting, label, aria, act) {
+		setting.addButton((b) => {
+			if (b.buttonEl) b.buttonEl.setAttribute("aria-label", aria);
+			b.setButtonText(label).onClick(async () => {
+				b.setDisabled(true);
+				try { await act((m) => b.setButtonText(m)); this.rerender(); }
+				catch (e) { this.packFailed(e, b, label); }
+			});
+		});
+	}
+
+	// `update` is given for an update. Either way, if files that are there are not as
+	// downloaded, the first press only warns.
+	packButton(setting, x, label, update) {
+		let warned = false;
+		setting.addButton((b) => {
+			if (b.buttonEl) b.buttonEl.setAttribute("aria-label", `${label.replace(/,.*/, "")} ${x.name}${update ? "" : ", " + mbText(x.mb)}`);
+			b.setButtonText(label).onClick(async () => {
+				b.setButtonText("Downloading…").setDisabled(true);
+				try {
+					await this.plugin.addExtra(x.key, { update, replace: warned });
+					if (update && update.kept) new Notice(`${update.kept} notes were kept, because you changed them.`, 8000);
+					this.rerender();
+				} catch (e) {
+					if (e && e.edited) {
+						warned = true;
+						label = "Replace my version";
+						setting.setDesc(`The files of ${x.name} in this vault were changed, or were not made by this plugin. This replaces them, and what was changed is lost.`);
+						b.setButtonText(label).setDisabled(false);
+						return;
+					}
+					this.packFailed(e, b, label);
+				}
+			});
+		});
+	}
+
+	// Looking at the files takes a moment, so the button joins the row when it is known.
+	offerPackUpdate(setting, x) {
+		this.plugin.packStates().then((states) => {
+			if (states[x.key] === "old" || states[x.key] === "edited") this.packButton(setting, x, "Update", { kept: 0 });
+		}, (e) => console.warn("Bible Search: couldn't look at the extras —", e));
+	}
+
+	// A stopped download (see checkStop) is not a failure to tell the reader about.
+	packFailed(e, button, label) {
+		if (!(e && e.stopped)) {
+			new Notice(plainLine(e), 8000);
+			console.warn("Bible Search:", e);
+		}
+		button.setButtonText(label).setDisabled(false);
+	}
+
+	async confirmCancelSetup() {
+		if (await this.plugin.askToStop()) this.rerender();
+	}
+
+	// this.update() is the 1.13 way to look at the definitions again; older builds have no
+	// such hook, so they just re-run display().
 	rerender() {
 		if (typeof this.update === "function") this.update();
 		else if (this.containerEl) this.display();
 	}
 
-	/* Pre-1.13 fallback. Obsidian 1.13+ reads getSettingDefinitions() and skips
-	 * this entirely; older builds call it as they always have. It walks the same
-	 * definitions rather than restating them, so the two paths cannot drift —
-	 * the usual maintenance cost of dual support doesn't apply here. What older
-	 * builds lose is the global settings search, which is a 1.13 feature anyway. */
+	/* Pre-1.13 fallback. Obsidian 1.13+ reads getSettingDefinitions() and skips this
+	 * entirely; older builds call it as they always have. It walks the same definitions
+	 * rather than restating them, so the two paths cannot drift. A "page" is a closed
+	 * section here. */
 	display() {
 		const { containerEl } = this;
 		containerEl.empty();
-
+		containerEl.addClass("bible-search-settings");
+		const shown = (d) => !d.visible || d.visible();
 		for (const group of this.getSettingDefinitions()) {
-			if (group.visible && !group.visible()) continue;
-			const items = (group.items || []).filter((item) => !item.visible || item.visible());
-			if (!items.length) continue;
-			if (group.heading) new Setting(containerEl).setName(group.heading).setHeading();
-
-			for (const item of items) {
-				const setting = new Setting(containerEl);
-				if (item.name) setting.setName(item.name);
-				if (item.desc) setting.setDesc(item.desc);
-
-				const control = item.control;
-				if (control && control.type === "text") {
-					setting.addText((text) => {
-						if (control.placeholder) text.setPlaceholder(control.placeholder);
-						text
-							.setValue(String(this.getControlValue(control.key) ?? ""))
-							.onChange((value) => this.setControlValue(control.key, value));
-					});
-				} else if (control && control.type === "toggle") {
-					setting.addToggle((toggle) =>
-						toggle
-							.setValue(!!this.getControlValue(control.key))
-							.onChange((value) => this.setControlValue(control.key, value))
-					);
-				}
-
-				// `render` may return a cleanup function on 1.13; nothing to unmount
-				// here, since display() rebuilds the container wholesale.
-				if (item.render) item.render(setting);
-			}
+			const items = (group.items || []).filter(shown);
+			if (!shown(group) || !items.length) continue;
+			let into = containerEl;
+			if (group.type === "page") {
+				into = containerEl.createEl("details", { cls: "bible-search-ref bible-search-adv" });
+				into.open = !!this._advOpen;
+				into.addEventListener("toggle", () => { this._advOpen = into.open; });
+				into.createEl("summary", { text: group.name });
+			} else if (group.heading) new Setting(into).setName(group.heading).setHeading();
+			for (const item of items) this.drawRow(new Setting(into), item);
 		}
+	}
+	drawRow(setting, item) {
+		if (item.name) setting.setName(item.name);
+		if (item.desc) setting.setDesc(item.desc);
+		const control = item.control;
+		if (control && control.type === "text") {
+			setting.addText((text) => {
+				if (control.placeholder) text.setPlaceholder(control.placeholder);
+				text.setValue(String(this.getControlValue(control.key) ?? "")).onChange((value) => this.setControlValue(control.key, value));
+			});
+		} else if (control && control.type === "toggle") {
+			setting.addToggle((toggle) => toggle.setValue(!!this.getControlValue(control.key)).onChange((value) => this.setControlValue(control.key, value)));
+		}
+		// `render` may return a cleanup function on 1.13; nothing to unmount here, since
+		// display() draws the whole tab again.
+		if (item.render) item.render(setting);
+	}
+}
+
+/* The page keeps how a reader likes to read in the browser's own storage, on this device.
+ * The settings write to the same place, and tell an open page to look again. */
+const TEXT_SIZES = [16, 18, 20, 23, 27];
+function readingPref(key) { try { return window.localStorage.getItem(key); } catch (e) { return null; } }
+function textSize() {
+	const n = +readingPref("bs-size");
+	return TEXT_SIZES.includes(n) ? n : typeof document !== "undefined" && document.body.classList.contains("is-phone") ? 18 : 20;
+}
+function setReadingPref(plugin, key, value) {
+	try { if (value == null) window.localStorage.removeItem(key); else window.localStorage.setItem(key, String(value)); } catch (e) { /* private storage: for this page only */ }
+	for (const leaf of plugin.app.workspace.getLeavesOfType(VIEW_TYPE)) {
+		try { leaf.view.frame?.contentWindow?.bibleSearchReadingChanged?.(); } catch (e) { /* page gone — fine */ }
 	}
 }
 
@@ -4296,20 +4191,20 @@ class BibleSearchPlugin extends Plugin {
 
 		this.registerView(VIEW_TYPE, (leaf) => new BibleSearchView(leaf, this));
 
-		this.addRibbonIcon("book-open", "Open Bible Search", () => this.activateView());
+		this.addRibbonIcon("book-open", "Open Bible", () => this.activateView());
 		this.addCommand({
 			id: "open",
-			name: "Open search",
+			name: "Open Bible",
 			callback: () => this.activateView(),
 		});
 		this.addCommand({
 			id: "setup",
-			name: "Run setup wizard",
+			name: "Set up or add Bibles and extras",
 			callback: () => new OnboardingWizard(this.app, this).open(),
 		});
 		this.addCommand({
 			id: "rebuild",
-			name: "Rebuild search index",
+			name: "Refresh the Bible page",
 			callback: () => this.rebuildIndex(),
 		});
 
@@ -4371,6 +4266,7 @@ class BibleSearchPlugin extends Plugin {
 		// against views that are already gone.
 		clearTimeout(this._refreshTimer);
 		clearTimeout(this._marksTimer);
+		clearTimeout(this._buildTimer);
 		this.releaseHtmlBlob();
 		this._unloaded = true;   // an api object someone kept now answers false
 		this.stopSetup();
@@ -4428,49 +4324,90 @@ class BibleSearchPlugin extends Plugin {
 		}
 	}
 
-	// Finish an interrupted wizard run. The ticket in settings.setupDownloads
-	// survives quits, crashes and network drops; this re-derives what's still
-	// missing (finished translations drop out via the book-note markers) and
-	// runs the same pipeline the wizard uses. The ticket is cleared only when
-	// every pick is complete AND the search page is built.
+	/* One setup at a time, watched by any window that asks. Resolves when it has ended:
+	 * done, failed or stopped is on the job. It never throws. */
+	runSetup(show) {
+		let job = this.job;
+		if (!job || job.outcome) {
+			job = this.job = makeJob(this.app, this.settings.setupDownloads, this.hasData());
+			this._setupRunning = true;
+			// After this turn, so that whoever asked is watching before the first news.
+			job.run = Promise.resolve().then(() => this.workSetup(job)).finally(() => { this._setupRunning = false; job.tell(); });
+		}
+		if (show) show(job);
+		return job.run;
+	}
+
+	async workSetup(job) {
+		const stop = this.setupStop(), s = this.settings;
+		s.layers = { ...s.layers };
+		const item = (id) => job.items.find((x) => x.id === id) || {};
+		try {
+			const { built, error } = await runSetupPipeline(this.app, s.htmlPath, computePending(this.app, s.setupDownloads), null, s.layers, s, stop, {
+				extras: EXTRAS.filter((x) => (s.setupDownloads || {})["extra:" + x.key] && !hasExtra(this.app, x.key)).map((x) => packOf(x.key)),
+				install: async (pack) => { await this.installPack(pack); if (pack.key !== "plates") s.layers[pack.key] = true; },
+				set: (id, state, note) => { Object.assign(item(id), { state, note: note || "" }); job.tell(); },
+				part: (id, part, note) => { Object.assign(item(id), { part, note }); job.tell(); },
+				first: async () => { await this.saveSettings(); job.canRead = true; this.refreshViews(); job.tell(); },
+				note: (m) => job.notes.push(m),
+			});
+			checkStop(stop);
+			job.canRead = job.canRead || !!built;
+			job.error = error;
+			if (!error) s.setupDownloads = null;
+			await this.saveSettings();
+			job.outcome = error ? "failed" : "done";
+			if (built) this.refreshViews();
+		} catch (e) {
+			job.error = e;
+			job.outcome = e && e.stopped ? "stopped" : "failed";
+			if (job.outcome === "failed") await this.saveSettings().catch(() => {});
+		}
+		if (job.outcome === "stopped") return;
+		if (job.error) console.warn("Bible Search: setup —", job.error);
+		if (!job.watch.size) {      // no window is open to say it
+			new Notice(job.outcome === "done" ? "Your Bible is ready. Open it with the book icon." + job.notes.map((n) => " " + n).join("")
+				: `${plainError(job.error).title}. The Bible download carries on at the next start, or now from Settings → Bible Search.`, 10000);
+		}
+	}
+
+	// Stops what is downloading and forgets the rest of it, after asking. True when it did.
+	async askToStop() {
+		const yes = await askFirst(this.app, { title: "Stop the download?", keep: "Keep going", go: "Stop",
+			body: "What is already here stays in your vault. You can get the rest at any time from setup." });
+		if (!yes) return false;
+		this.stopSetup();
+		this.settings.setupDownloads = null;
+		await this.saveSettings();
+		new Notice("The download was stopped.");
+		return true;
+	}
+
+	/* Finish a setup that was interrupted. The ticket in settings.setupDownloads survives
+	 * quits, crashes and network drops; what is still missing is worked out again from the
+	 * vault. It goes only when everything is there AND the page is built. */
 	async resumeSetup() {
 		if (this._setupRunning) return;
-		this._setupRunning = true;
-		try {
-			const pending = computePending(this.app, this.settings.setupDownloads);
-			if (!pending.length && this.hasData()) {
-				// Finished after all (completed elsewhere, or synced in) — retire it.
-				this.settings.setupDownloads = null;
-				await this.saveSettings();
-				return;
-			}
-			const notice = new Notice("Bible Search: resuming interrupted setup…", 0);
-			const stop = this.setupStop();
-			try {
-				const { built, problems } = await runSetupPipeline(
-					this.app, this.settings.htmlPath, pending,
-					(t) => notice.setMessage("Bible Search: " + t), this.settings.layers, this.settings, stop);
-				checkStop(stop);
-				await this.saveSettings();   // persist the template tag/fingerprint
-				notice.hide();
-				if (problems.length) {
-					// Name the escape hatch — otherwise the only signal a user gets is
-					// that this reappears every launch, with no visible way to stop it.
-					new Notice(`Bible Search: still incomplete (${problems.join("; ")}) — will try again on the next launch. To stop it: Settings → Bible Search → Cancel unfinished setup.`, 10000);
-				} else {
-					this.settings.setupDownloads = null;
-					await this.saveSettings();
-					new Notice(`Bible Search setup finished — ${built.verses.toLocaleString()} verses across ${built.translations.join(", ")}.`, 8000);
-				}
-				this.refreshViews();
-			} catch (e) {
-				notice.hide();
-				if (e && e.stopped) return;
-				new Notice("Bible Search: resume failed (" + (e && e.message ? e.message : e) + ") — will try again on the next launch.", 10000);
-			}
-		} finally {
-			this._setupRunning = false;
+		const ticket = this.settings.setupDownloads;
+		const pending = makeJob(this.app, ticket, false).items;
+		if (!pending.length && this.hasData() && !this.settings.extrasWaiting) {
+			// Finished after all (completed elsewhere, or synced in) — retire it.
+			this.settings.setupDownloads = null;
+			await this.saveSettings();
+			return;
 		}
+		const notice = new Notice("Getting the rest of your Bible download…", 0);
+		let said = "";
+		await this.runSetup((job) => {
+			// A notice is not a window: it does not count as one that will say how it ended.
+			const own = job.tell.bind(job);
+			job.tell = () => {
+				own();
+				const now = job.items.find((x) => x.state === "busy"), line = now ? `Downloading ${now.name}, ${Math.round(job.done * 100)}%` : "Making the Bible page…";
+				if (line !== said) { said = line; notice.setMessage(line); }
+			};
+		});
+		notice.hide();
 	}
 
 	// Same anchor predicate as the wizard's detectExisting — keep the two in sync.
@@ -4488,45 +4425,162 @@ class BibleSearchPlugin extends Plugin {
 			&& dir.children.some((c) => c instanceof TFile && /^bd-[A-Za-z0-9]{1,24}\.json$/.test(c.name));
 	}
 
+	// Makes the page again from what is in the vault, and shows it. Throws what went wrong.
+	async buildPage(say, stop) {
+		this._rebuilding = true;
+		try {
+			// A fresh vault may not have the template yet; an existing one may be carrying one
+			// from an older release. Both are ensureTemplate's job — this is the path that
+			// actually delivers a template-side fix to someone who installed months ago.
+			const template = await ensureTemplate(this.app, this.settings, say, stop);
+			await this.saveSettings();
+			const built = await buildSearchIndex(this.app, this.settings.htmlPath, say, this.settings.layers, stop, this.settings);
+			await this.saveSettings();
+			// The page's own text is often unchanged — verses and article bodies live beside
+			// it — so its modify event cannot be relied on to refresh open views.
+			this.refreshViews();
+			return { ...built, template };
+		} finally { this._rebuilding = false; }
+	}
+
 	// In-app rebuild: same output as the Node builder, no terminal required.
 	// (The enrichment generators — cross-refs, hubs, commentary — are still
 	// Node-only; this only rebuilds the search page itself.)
 	async rebuildIndex() {
-		if (this._rebuilding) { new Notice("A rebuild is already running."); return; }
-		this._rebuilding = true;
-		const notice = new Notice("Rebuilding Bible Search…", 0);
+		if (this._rebuilding) { new Notice("The Bible page is already being refreshed."); return false; }
+		const notice = new Notice("Refreshing the Bible page…", 0);
 		try {
-			// A fresh vault (or an aborted wizard run) may not have the template yet;
-			// an existing one may be carrying a template from an older release. Both
-			// are ensureTemplate's job — this is the path that actually delivers a
-			// template-side fix to someone who installed months ago.
-			const t = await ensureTemplate(this.app, this.settings, (m) => notice.setMessage(m));
-			await this.saveSettings();
-			if (t === "kept-local") new Notice(keptTemplate(t), 10000);
-			if (t === "kept-unverified") new Notice(`The ${VAULT_TAG} search template didn't match this release's checksum, so your current one was kept.`, 10000);
-			const r = await buildSearchIndex(this.app, this.settings.htmlPath, (m) => notice.setMessage(m), this.settings.layers, null, this.settings);
-			await this.saveSettings();
+			const r = await this.buildPage();
 			notice.hide();
-			// The page's own text is often unchanged — verses and article bodies live
-			// beside it — so its modify event cannot be relied on to refresh open views.
-			this.refreshViews();
-			const extras = [
-				r.articles && `${r.articles} articles`,
-				r.topics && `${r.topics} topics`,
-				r.faq && `${r.faq} FAQ`,
-				r.prayers && `${r.prayers} prayers`,
-				r.history && `${r.history} history`,
-				r.onthisday && `${r.onthisday} On This Day days`,
-				r.churchhistory && `${r.churchhistory} Church History branches`,
-			].filter(Boolean).join(", ");
-			new Notice(`Rebuilt "${this.settings.htmlPath}" — ${r.verses.toLocaleString()} verses${extras ? `, ${extras}` : ""}.`, 6000);
+			if (r.template === "kept-local") new Notice(keptTemplate(r.template), 10000);
+			if (r.template === "kept-unverified") new Notice("The page kept its older version, because the new one did not download whole.", 10000);
+			const some = (n, one, many) => n && `${n.toLocaleString()} ${n === 1 ? one : many}`;
+			const extras = [some(r.articles, "article", "articles"), some(r.topics, "topic", "topics"), some(r.faq, "question", "questions"),
+				some(r.prayers, "prayer", "prayers"), some(r.history, "history note", "history notes")].filter(Boolean).join(", ");
+			new Notice(`The Bible page is up to date: ${r.verses.toLocaleString()} verses${extras ? `, ${extras}` : ""}.`, 6000);
 			for (const m of r.leftOut) new Notice(m, 10000);
+			return true;
 		} catch (e) {
 			notice.hide();
-			new Notice("Rebuild failed: " + (e && e.message ? e.message : e), 8000);
-		} finally {
-			this._rebuilding = false;
+			console.warn("Bible Search: refresh —", e);
+			new Notice(e && e.message && !plainError(e).offline && !/HTTP|status|JSON|ENO|EIO/.test(e.message) ? e.message : `The Bible page was not refreshed. ${plainLine(e)}`, 8000);
+			return false;
 		}
+	}
+
+	// A switch was used: the page follows a moment later, once however many were used.
+	buildSoon() {
+		clearTimeout(this._buildTimer);
+		this._buildTimer = setTimeout(async () => {
+			if (this._unloaded || !this.hasData()) return;
+			if (this.atWork()) { this.buildSoon(); return; }
+			try { await this.buildPage(); } catch (e) { new Notice(`The Bible page was not refreshed. ${plainLine(e)}`, 8000); }
+		}, 1200);
+	}
+
+	atWork() { return !!(this._rebuilding || this._setupRunning || this._adding); }
+	// One change to the shelf at a time, each ending in a page that shows it.
+	async change(act, say) {
+		if (this.atWork()) throw forReader("Something is still being downloaded or refreshed. Try again when that has finished.");
+		this._adding = true;
+		try {
+			const r = await act();
+			if (this.hasData()) { say?.("Adding it to the page…"); await this.buildPage(null, this.setupStop()); }
+			return r;
+		} finally { this._adding = false; this._packStates = null; }
+	}
+
+	/* Gets an extra, shows one that is there but switched off, or (`update`) brings one up to
+	 * date. Throws what went wrong; { edited } when files the reader changed are in the way. */
+	async addExtra(key, { update, replace, say } = {}) {
+		const pack = packOf(key);
+		return this.change(async () => {
+			if (update || !hasExtra(this.app, key)) { say?.("Downloading…"); await this.installPack(pack, update, replace); }
+			// One the reader has switched off stays off when its files are updated.
+			if (!update && key !== "plates") this.settings.layers = { ...this.settings.layers, [key]: true };
+			this.settings.extrasWaiting = true;
+			await this.saveSettings();
+		}, say);
+	}
+
+	async addBible(key, say) {
+		if (this.atWork()) throw forReader("Something is still being downloaded or refreshed. Try again when that has finished.");
+		this.settings.setupDownloads = { ...this.settings.setupDownloads, [key]: true };
+		await this.saveSettings();
+		const watcher = (job) => { const x = job.items.find((i) => i.state === "busy"); say?.(x ? `Downloading, ${Math.round(job.done * 100)}%` : "Adding it to the page…"); };
+		let mine;
+		await this.runSetup((job) => { mine = job; job.watch.add(() => watcher(job)); });
+		if (mine.outcome === "failed") throw mine.error;
+		if (mine.outcome === "stopped") checkStop({ stopped: true });
+	}
+
+	/* Asks, then removes a Bible or an extra. Only files a download made go, and to the bin:
+	 * notes, highlights and anything the reader changed stay. True when it was removed. */
+	async askToRemove(key) {
+		const x = shelfOf(this.app, this.settings).find((s) => s.key === key);
+		if (!x || !x.has || x.own) return false;
+		const safe = "Your own notes and highlights are not touched.";
+		const body = x.kind === "bible" ? [`${x.name} goes to the bin (${mbText(x.mb)}). ${safe}`, "Chapters you wrote in are kept."].concat(this.linksInto(key))
+			: key === "prayers" ? [`${x.name} are taken off the page. The notes stay in your vault, in the folder ${PRAYERS_FOLDER}. ${safe}`]
+			: [`${x.name} ${key === "places" || key === "plates" ? "go" : "goes"} to the bin (${mbText(x.mb)}). ${safe} You can download ${key === "places" || key === "plates" ? "them" : "it"} again at any time.`];
+		if (!(await askFirst(this.app, { title: `Remove ${x.name}?`, body, keep: "Keep", go: "Remove" }))) return false;
+		await (x.kind === "bible" ? this.removeBible(key) : this.removeExtra(key));
+		return true;
+	}
+
+	// How many of the reader's notes link into a Bible: those links stop working without it.
+	linksInto(trans) {
+		const links = (this.app.metadataCache && this.app.metadataCache.resolvedLinks) || {}, at = `Bible/${trans}/`;
+		const n = Object.keys(links).filter((f) => !f.startsWith("Bible/") && Object.keys(links[f]).some((to) => to.startsWith(at))).length;
+		return n ? [`${n} of your own notes ${n === 1 ? "links" : "link"} to its chapters. ${n === 1 ? "That link stops" : "Those links stop"} working until you add it again.`] : [];
+	}
+
+	// The reader's own choice of bin where Obsidian has one (1.6.6), else the system's.
+	async bin(file) {
+		const fm = this.app.fileManager;
+		if (fm && typeof fm.trashFile === "function") await fm.trashFile(file);
+		else await this.app.vault.trash(file, true);
+	}
+
+	async removeExtra(key) {
+		const pack = packOf(key), s = this.settings, name = pack.name;
+		await this.change(async () => {
+			const state = key === "prayers" ? "notes" : await packState(this.app, s, pack, true);
+			if (key !== "plates") s.layers = { ...s.layers, [key]: false };
+			if (state === "edited" || state === "unreadable" || state === "newer") {
+				if (key === "plates") throw forReader(`The files of ${name} were changed or cannot be read yet, so they were kept.`);
+				new Notice(`${name}: taken off the page. The files were ${state === "edited" ? "changed" : "not all from this version"}, so they stay in your vault.`, 8000);
+			} else if (state !== "notes") {
+				for (const path of new Set(pack.files().map((f) => f.path).concat(pack.needs))) {
+					const at = normalizePath(path), file = vaultFileAt(this.app, at);
+					if (file) await this.bin(file);
+					delete packRecord(s)[at];
+					delete packTags(s)[at];
+				}
+			}
+			await this.saveSettings();
+		});
+	}
+
+	async removeBible(trans) {
+		await this.change(async () => {
+			const folder = this.app.vault.getAbstractFileByPath(normalizePath(`Bible/${trans}`));
+			if (folder instanceof TFolder) {
+				const files = [], walk = (d) => d.children.forEach((c) => (c instanceof TFolder ? walk(c) : files.push(c)));
+				walk(folder);
+				const ours = await mapPool(files, 16, async (f) => f.extension === "md" && untouchedBibleNote(await this.app.vault.cachedRead(f).catch(() => "")));
+				if (ours.every(Boolean)) await this.bin(folder);
+				else {
+					for (let i = 0; i < files.length; i++) if (ours[i]) await this.bin(files[i]);
+					const left = ours.filter((x) => !x).length;
+					new Notice(`${left} ${left === 1 ? "note" : "notes"} in Bible/${trans} ${left === 1 ? "was" : "were"} kept, because you changed ${left === 1 ? "it" : "them"}.`, 10000);
+				}
+			}
+			const data = vaultFileAt(this.app, normalizePath(`${DATA_PATH}/bd-${trans}.json`));
+			if (data) await this.bin(data);
+			if (this.settings.setupDownloads) delete this.settings.setupDownloads[trans];
+			await this.saveSettings();
+		});
 	}
 
 	/* Another device may have written its settings since this one read them. What they say about
@@ -4580,7 +4634,7 @@ class BibleSearchPlugin extends Plugin {
 		const named = (state) => andList(EXTRA_PACKS.filter((p) => states[p.key] === state).map((p) => p.name));
 		const lines = [];
 		const tag = pageTag || this.settings.pageTag;
-		if (isOlderTag(tag, VAULT_TAG)) lines.push(`This search page ${tag ? "is" : "may be"} from an older version of Bible Search.`);
+		if (isOlderTag(tag, VAULT_TAG)) lines.push(`This page ${tag ? "is" : "may be"} from an older version of Bible Search.`);
 		if (named("old")) lines.push(`There is a newer version of these extras: ${named("old")}.`);
 		if (this.settings.extrasWaiting) lines.push("Extras you downloaded are not on this page yet.");
 		if (!lines.length) return null;
@@ -4601,13 +4655,13 @@ class BibleSearchPlugin extends Plugin {
 			const t = await ensureTemplate(this.app, this.settings, say, stop);
 			await this.saveSettings();
 			if (t === "kept-offline") return { done: false, message: "The update couldn’t be downloaded. Check your connection and try again. Until then this page works as before." };
-			if (t === "kept-unverified") return { done: false, message: `The ${VAULT_TAG} search template didn’t match this release’s checksum, so nothing was changed.` };
+			if (t === "kept-unverified") return { done: false, message: "The download was not what we expected, so nothing was changed. Try again later, or look for an update to the plugin." };
 			if (t === "kept-local" || t === "adopted") notes.push(keptTemplate(t));
 			this._packStates = null;   // a file may have been changed since the notice was shown
 			const states = await this.packStates();
 			for (const pack of EXTRA_PACKS) {
-				const kept = () => notes.push(`${pack.name} was kept, because its file was changed. The setup wizard can replace it.`);
-				const unread = () => { failed = true; notes.push(`${pack.name} was not updated, because it can’t be read yet. It may still be syncing. Open Bible Search again later to update it.`); };
+				const kept = () => notes.push(`${pack.name} ${was(pack.name)} kept, because ${/s$/.test(pack.name) ? "their files were" : "its file was"} changed. You can replace ${/s$/.test(pack.name) ? "them" : "it"} in Settings → Bible Search.`);
+				const unread = () => { failed = true; notes.push(`${pack.name} ${was(pack.name)} not updated, because ${/s$/.test(pack.name) ? "they" : "it"} can’t be read yet. It may still be syncing. Open Bible Search again later to update it.`); };
 				if (states[pack.key] === "edited") kept();
 				if (states[pack.key] === "unreadable") unread();
 				if (states[pack.key] !== "old") continue;
@@ -4620,7 +4674,7 @@ class BibleSearchPlugin extends Plugin {
 					if (e && e.unreadable) { unread(); continue; }
 					if (e && e.newer) { notes.push(e.message); continue; }
 					failed = true;
-					notes.push(`${pack.name} could not be updated: ${e && e.message ? e.message : e}`);
+					console.warn("Bible Search: update —", e); notes.push(`${pack.name} could not be updated. ${plainLine(e)}`);
 				}
 				if (update.kept) notes.push(`${update.kept} of the prayers were kept, because you changed them.`);
 			}
@@ -4633,7 +4687,7 @@ class BibleSearchPlugin extends Plugin {
 			return { done: true, message: [failed ? "The page was updated, but not every extra." : "Bible Search is up to date."].concat(notes).join(" ") };
 		} catch (e) {
 			if (e && e.stopped) return { done: false, message: "The update was stopped. This page works as before." };
-			return { done: false, message: `The update failed: ${e && e.message ? e.message : e} This page works as before.` };
+			console.warn("Bible Search: update —", e); return { done: false, message: `${plainLine(e)} This page works as before.` };
 		} finally {
 			this._rebuilding = false;
 		}
@@ -4681,7 +4735,7 @@ class BibleSearchPlugin extends Plugin {
 		// Function declarations in the page's script, so they are properties of its
 		// window. A search page built from a template older than these has none.
 		if (typeof win.parseRef !== "function" || typeof win.openVerse !== "function" || typeof win.chosenTrans !== "function") {
-			throw new Error('This search page can\'t open passages yet — run "Bible Search: Rebuild search index".');
+			throw new Error('This search page can\'t open passages yet — run “Bible Search: Refresh the Bible page”.');
 		}
 		// What the page throws is an Error of the iframe's realm, where a caller's
 		// `instanceof Error` is false — pass it on as one of ours.
@@ -4700,7 +4754,7 @@ class BibleSearchPlugin extends Plugin {
 		try {
 			if (!ref.trim()) { await this.activateView(); return; }
 			if (!(await this.openPassage(ref))) {
-				new Notice('Bible Search isn\'t set up in this vault yet — run "Bible Search: Run setup wizard".', 8000);
+				new Notice('Bible Search isn\'t set up in this vault yet — open Settings → Bible Search → Open setup.', 8000);
 			}
 		} catch (e) {
 			new Notice("Bible Search: " + (e && e.message ? e.message : e), 8000);
@@ -4782,7 +4836,7 @@ module.exports.__testables = {
 	downloadPlatesPack, platesShapeOk, plateBodyShapeOk, PLATES_INDEX_PATH, platePartPath,
 	MAPS_PACK_PATH, BASEMAP_PACK_PATH, MAP_PACK_FILES,
 	surveyTranslations, buildSearchIndex, importTranslation, writeIfAbsent,
-	isTranslationComplete, fetchJson, runSetupPipeline, computePending,
+	isTranslationComplete, fetchJson, runSetupPipeline, computePending, shelfOf, plainError, untouchedBibleNote, EXTRAS,
 	readVaultText, writeVaultText, mergeMarks, combineMarks, recordMarks, NOTE_JOIN, MARKS_FOLDER,
 };
 
