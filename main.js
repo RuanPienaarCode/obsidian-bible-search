@@ -1458,7 +1458,7 @@ async function ensureTemplate(app, settings, onProgress, stop) {
 		return "kept-local";
 	}
 
-	onProgress?.(have ? "Updating the search template…" : "Fetching the search template…");
+	onProgress?.(have ? "Updating the Bible page…" : "Downloading the Bible page…");
 	let res;
 	try {
 		res = await fetchPinned(TEMPLATE_URL, { throw: true });
@@ -1640,7 +1640,7 @@ async function runSetupPipeline(app, htmlPath, pending, onProgress, layers, sett
 	// fetch-if-missing behaviour rather than silently skipping the template).
 	const r = await ensureTemplate(app, settings || {}, onProgress, stop);
 	if (r === "kept-local") problems.push(`Your edited ${TEMPLATE_PATH} was kept — delete it to take the ${VAULT_TAG} version.`);
-	if (r === "kept-unverified") problems.push(`The ${VAULT_TAG} search template didn't match this release's checksum, so your current one was kept.`);
+	if (r === "kept-unverified") problems.push("The new Bible page did not arrive as expected, so the one you have was kept.");
 	onProgress?.("Building the search page…");
 	const built = await buildSearchIndex(app, htmlPath, onProgress, layers, stop, settings);
 	problems.push(...built.leftOut);
@@ -2998,9 +2998,9 @@ function untouchedBibleNote(text) {
 }
 
 const keptTemplate = (t) => (t === "adopted"
-	? `The search template in this vault (${TEMPLATE_PATH}) was kept, because there is no record of where it came from.`
-	: `Your edited search template (${TEMPLATE_PATH}) was kept.`) +
-	` To take the ${VAULT_TAG} version, delete it and run “Refresh the Bible page”.`;
+	? `The Bible page is made from ${TEMPLATE_PATH}. There is no record of where that file came from, so it was kept.`
+	: `The Bible page is made from ${TEMPLATE_PATH}. That file has been changed, so it was kept.`) +
+	" To have the new page, delete it and run “Refresh the Bible page”.";
 
 /* One running setup: what it fetches and how far each is. The plugin does the work, so it
  * goes on behind a closed window; a window opened meanwhile watches the same one. */

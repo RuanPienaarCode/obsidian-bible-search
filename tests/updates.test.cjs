@@ -174,7 +174,7 @@ test('edited-template-is-kept-and-that-is-said', async () => {
   await (await view(p)).press();
   t.eq(read(TPL), template('mine'), 'kept');
   t.ok(page().includes('mine'), 'and used');
-  t.ok(notices.some((m) => /edited search template.*was kept/.test(m)), notices.join('|'));
+  t.ok(notices.some((m) => /has been changed.*was kept.*To have the new page, delete it/.test(m) && !/template (in|\()|v\d/.test(m)), notices.join('|'));
   t.ok(!(await view(p)).bar, 'without asking again for this version');
 });
 test('template-written-before-a-crash-is-not-called-edited', async () => {
