@@ -16,6 +16,12 @@
 	min-height: 0;
 }
 
+/* The app's own rule for .view-content is stronger than the class above, and kept
+   its padding: a grey border round the page, on a phone most of all. */
+.workspace-leaf-content .view-content.bible-search-view {
+	padding: 0;
+}
+
 .bible-search-frame {
 	flex: 1 1 auto;
 	width: 100%;

@@ -3740,6 +3740,15 @@ class BibleSearchView extends ItemView {
 			win.bibleSearchHasNote = (path) => typeof path === "string" && path.length < 300
 				&& this.app.vault.getAbstractFileByPath(normalizePath(path + ".md")) instanceof TFile;
 
+			// The page's Settings button. It takes nothing from the page: it can only open
+			// this plugin's own tab. A page made before the button never calls it.
+			win.bibleSearchOpenSettings = () => {
+				const setting = this.app.setting;      // not in the public API
+				if (!setting) return;
+				setting.open();
+				setting.openTabById(this.plugin.manifest.id);
+			};
+
 			/* The reader's own marks — highlights, bookmarks and verse notes — are the
 			   one thing that travels the other way, out of the page and into the vault.
 			   Deliberately NOT part of bibleSearchLoadData's id whitelist: a write needs
