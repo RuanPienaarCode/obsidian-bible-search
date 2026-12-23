@@ -738,20 +738,45 @@ test('the_dictionary_opened_from_a_verse_leads_back_to_it', async () => {
   go('search');
   await openVerse('KJV', JOHN, 3, 16);
   await until(() => $('.study [data-sub="words"]'), 'the card');
-  tap($('.study [data-sub="words"]'));
-  const all = await (async () => { await sleep(300); return document.createElement('button'); })();
-  all.dataset.dict = 'love'; $('.study-body').append(all);
-  tap(all);
-  await until(() => $reader.hidden && source === 'words', 'the dictionary');
+  await toDictionary();
   ok(/John 3/.test($('#toolBack').textContent), 'the way back is named: ' + $('#toolBack').textContent);
   tap($('#toolBack'));
   await until(() => !$reader.hidden && $('.study'), 'the chapter and its card');
   eq([$('.reader .ct').textContent, $('.rv.studying').dataset.v], ['John 3', '16'], 'at the same verse');
+  await until(() => document.activeElement === $('.rv.studying .rvn'), 'with the keyboard on it');
   tap($('.study-close')); closeReader();
   eq(document.body.dataset.place, 'search', 'and behind it what was there before');
   go('explore'); selectSource('words', true);
   ok(/Explore/.test($('#toolBack').textContent), 'from Explore it goes back to Explore');
 }, both);
+test('two_trips_to_the_dictionary_and_a_map_behind_them_all_lead_back', async () => {
+  go('map'); await mapShows();
+  await openVerse('KJV', JOHN, 3, 16);
+  await until(() => $('.study [data-sub="words"]'), 'the card');
+  await toDictionary();
+  await openVerse('KJV', 7, 1, 16);
+  await until(() => $('.study [data-sub="words"]'), 'the second card');
+  await toDictionary();
+  ok(/Ruth 1/.test($('#toolBack').textContent), 'back to the second verse first');
+  tap($('#toolBack'));
+  await until(() => !$reader.hidden && $('.study'), 'Ruth');
+  tap($('.study-close')); closeReader();
+  ok(source === 'words' && /John 3/.test($('#toolBack').textContent), 'then the dictionary still leads to the first: ' + $('#toolBack').textContent);
+  tap($('#toolBack'));
+  await until(() => !$reader.hidden && $('.reader .ct').textContent === 'John 3' && $('.study'), 'John 3');
+  tap($('.study-close')); closeReader();
+  eq([document.body.dataset.place, mapBackSays()], ['map', 'Back to Home'], 'and behind that the map, with its own way back');
+}, both);
+test('a_bible_that_is_slow_to_arrive_holds_up_only_itself', async () => {
+  setReadTrans('KJV');
+  await openVerse('KJV', JOHN, 3, 16);
+  const real = window.bibleSearchLoadData; let on;
+  window.bibleSearchLoadData = async (id) => { await new Promise((f) => { on = f; }); return real(id); };
+  const slow = verseIn('BSB', JOHN, 3, 16);
+  await sleep(30);
+  ok(await Promise.race([verseIn('KJV', JOHN, 3, 16), sleep(300)]), 'the Bible being read answers at once');
+  on(); ok(await slow, 'and the slow one when it comes');
+});
 test('the_tab_of_the_card_that_is_on_can_be_seen', async () => {
   const real = studyTabsFor;
   studyTabsFor = (bi) => real(bi).slice(0, 1).concat([['a1', 'A long tab'], ['a2', 'Another long tab'], ['a3', 'One more long tab'], ['a4', 'The last tab']]);
@@ -815,6 +840,12 @@ function host(cfg) {
   window.search = (q) => { const b = document.getElementById('q'); b.value = q; b.dispatchEvent(new Event('input', { bubbles: true })); return sleep(320); };
   window.mapShows = () => until(() => seen($('.atlas')) && $('.atlas canvas').width > 0, 'the map');
   window.mapBackSays = () => $('.atlas .at-top button').textContent.trim();
+  // The word list of the sample is small: the button that leads on from it is put there by hand.
+  window.toDictionary = async () => {
+    tap($('.study [data-sub="words"]')); await sleep(300);
+    const b = document.createElement('button'); b.dataset.dict = 'love'; $('.study-body').append(b); tap(b);
+    await until(() => $reader.hidden && source === 'words', 'the dictionary');
+  };
   const key = (b, c, v) => (b * 256 + c) * 256 + v;
   window.MARKS_SAMPLE = { v: 1, sets: [{ id: 's1', name: 'Promises', color: '#e0b34a' }], hl: { [key(42, 3, 3)]: 's1' }, bm: { [key(42, 3, 16)]: 1 }, nt: { [key(42, 3, 3)]: { t: 'Born again: a new start.', m: 2000 }, [key(7, 1, 16)]: { t: 'Ruth stays.', m: 1000 } } };
   addEventListener('load', () => {
