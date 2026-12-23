@@ -378,6 +378,21 @@ test('closing_a_chapter_from_home_finds_the_book_open_and_the_focus_on_it', asyn
   eq($('#home [data-book="42"]').getAttribute('aria-expanded'), 'true', 'John is still open');
   eq([document.activeElement.dataset.of, document.activeElement.dataset.chapter], ['42', '3'], 'on the same chapter');
 });
+// The small maps of a chapter and of a verse read the same places file; the map had taken that for having been opened.
+test('the_map_opens_at_the_birth_of_jesus_after_a_small_map', [async () => {
+  await openVerse('KJV', JOHN, 3);
+  await until(() => $('.reader .at-small') , 'the box for the small map of the chapter');
+  if ($('.chmap summary')) tap($('.chmap summary'));
+  await until(() => $('.reader .at-small canvas') && $('.reader .at-small canvas').width > 0, 'the small map of the chapter');
+  go('map');
+  await until(() => seen($('.at-era-t')) && /birth of Jesus/.test($('.at-era-t').textContent), 'the birth of Jesus');
+}, async () => {
+  await openVerse('KJV', JOHN, 3, 23);
+  tap($('#studytab-mp') || $('.study [data-tab="mp"]'));
+  await until(() => $('.study .at-small canvas') && $('.study .at-small canvas').width > 0, 'the small map of a verse');
+  go('map');
+  await until(() => seen($('.at-era-t')) && /birth of Jesus/.test($('.at-era-t').textContent), 'the birth of Jesus again');
+}], both);
 test('settings_shows_only_when_the_plugin_offers_it', async () => { ok(![...document.querySelectorAll('[data-settings]')].some(seen), 'an older plugin: no button'); go('explore'); ok(![...document.querySelectorAll('[data-settings]')].some(seen), 'anywhere'); });
 test('settings_opens_the_plugins_settings', async () => {
   let n = 0; window.bibleSearchOpenSettings = () => { n++; };
@@ -462,7 +477,7 @@ function host(cfg) {
     'Bible History/Sources/Josephus.md': '# Josephus\n\nA historian.\n', 'Teaching/Articles/Baptism.md': '---\ntitle: Baptism\n---\n# Baptism\n\nInto one body.\n',
     'Bible/on-this-day.json': read('on-this-day.json'), 'Bible/church-history.json': read('church-history.json'),
     'Bible/search-data/lex-meta.json': '{"n":14197,"hebrew":8674,"greek":5523}', 'Bible/search-data/lex.json': '[]', 'Bible/search-data/cmx-meta.json': '{"n":1}', 'Bible/search-data/cmx.json': '[]',
-    'Bible/search-data/mp.json': read('places-map.json'), 'Bible/search-data/bm.json': read('basemap.json'),
+    'Bible/search-data/mp.json': read('places-map.json'), 'Bible/search-data/bm.json': read('basemap.json'), 'Bible/search-data/em.json': read('em.json'),
     'Bible/search-data/bx.json': '{}', 'Bible/search-data/xr.json': '{}', 'Bible/search-data/cm-42.json': '{}',
   });
   await T.buildSearchIndex({ vault }, 'Bible Search.html');
