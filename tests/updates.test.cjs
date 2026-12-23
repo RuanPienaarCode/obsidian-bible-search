@@ -567,7 +567,7 @@ test('a-map-download-that-is-cut-off-changes-nothing', async () => {
   }
 });
 test('map-files-that-belong-together-arrive-together-or-not-at-all', async () => {
-  for (const fresh of [true, false]) for (let n = 1; n <= 13; n++) {
+  for (const fresh of [true, false]) for (let n = 1; n <= packFiles('places').length; n++) {
     const { vault, p, files } = fresh ? { ...await vaultFrom({ settings: { templateTag: T.VAULT_TAG } }), files: {} } : await olderMaps('older ');
     await serve({ ...served, ...PACKS });
     const real = { create: vault.create, process: vault.process, modify: vault.modify };
