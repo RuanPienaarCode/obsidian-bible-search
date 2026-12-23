@@ -46,11 +46,12 @@ test('phrases-in-any-quotes', async () => {
   eq([...document.querySelectorAll('#results mark')].map((m) => m.textContent), ['born again', 'Spirit'], 'both are highlighted');
 });
 test('notes-and-words-find-apostrophes', async () => {
-  const at = (id) => { document.getElementById(id).click(); };
-  at('tab-topics');
+  document.querySelector('#places [data-place="explore"]').click();
+  document.querySelector('[data-exp="topics"]').click();
   for (const q of ["shepherd's", 'shepherd’s', '“shepherd’s crook”']) { await search(q); ok(/Shepherding/.test($('#results').textContent), 'topics: ' + q); }
   ok($('#results mark'), 'highlighted');
-  at('tab-words');
+  document.querySelector('#places [data-place="explore"]').click();
+  document.querySelector('[data-exp="words"]').click();
   for (const q of ["ram's", 'ram’s']) { await search(q); ok(/shofar/.test($('#results').textContent), 'words: ' + q); }
 });
 test('commentary-finds-quoted-words', () => {
