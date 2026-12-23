@@ -442,6 +442,13 @@ test('touch_targets_are_44px_on_a_phone', async () => {
   for (const p of ['books', 'tr', 'aa']) { tap($(`[data-panel="${p}"]`)); eq(small(document.body), [], 'panel ' + p); }
   for (const p of ['home', 'notes', 'explore', 'search']) { go(p); await sleep(100); if (p === 'home') tap($('#home [data-book="0"]')); eq(small(document.body), [], p); }
 }, { sizes: [phone] });
+test('church_history_and_the_map_s_own_buttons_are_44px_on_a_phone', async () => {
+  const low = (l) => l.filter(seen).map((e) => [e.textContent.trim().slice(0, 24), Math.round(e.getBoundingClientRect().height)]).filter((x) => x[1] < 44);
+  go('explore'); selectSource('churchhistory', true); await until(() => $('#chFamBtn'), 'the tree');
+  eq(low([...$('#results').querySelectorAll('.ch-fambtn, summary')]), [], 'church history');
+  Atlas.goTo('more'); go('map'); await mapShows(); await until(() => $('.atlas [data-drop="places"]'), 'More');
+  eq(low([$('.atlas [data-drop="places"]'), $('.atlas [data-get="plates"]')]), [], 'the map');
+}, { sizes: [phone], shelf: { places: { has: true, shown: true } } });
 test('text_contrast_is_at_least_4_5_in_both_themes', async () => {
   localStorage.setItem('bs-marks', JSON.stringify(MARKS_SAMPLE)); await loadMarks();
   const lum = (c) => { const f = (x) => { x /= 255; return x <= .03928 ? x / 12.92 : ((x + .055) / 1.055) ** 2.4; }; return .2126 * f(c[0]) + .7152 * f(c[1]) + .0722 * f(c[2]); };

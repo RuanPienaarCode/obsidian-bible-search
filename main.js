@@ -2989,12 +2989,23 @@ function untouchedBibleNote(text) {
 	if (!m) return false;
 	const props = /^(tags: \[bible, bible\/[a-z0-9]+, bible\/(chapter|book)\]|aliases: \["[^"\]]*"\]|translation: \w+|book: "[^"]*"|chapter: \d+)$/;
 	if (!m[1].split("\n").every((l) => props.test(l))) return false;
+	const links = /^\[\[[^\]]+\]\]( · \[\[[^\]]+\]\])*$/, seen = new Set();
+	const once = (what) => !seen.has(what) && !!seen.add(what);
 	return m[2].split("\n").every((l) => {
-		if (!l.trim() || /^# [\w ]+( \(\w+\))?$/.test(l) || l === "## Chapters") return true;
-		if (/^Part of \[\[[^\]]+\]\]( · \[\[[^\]]+\]\])*$/.test(l) || /^\[\[[^\]]+\]\]( · \[\[[^\]]+\]\])*$/.test(l)) return true;
+		if (!l.trim()) return true;
+		if (/^# [\w ]+( \(\w+\))?$/.test(l)) return once("title");
+		if (l === "## Chapters") return once("chapters");
+		if (l.startsWith("Part of ") && links.test(l.slice(8))) return once("part");
+		if (links.test(l)) return seen.has("chapters") && once("links");
 		const v = VERSE_RE.exec(l);
 		return !!v && v[1] === v[3] && !/\[\[|==|%%|\*\*|~~|<|#\w/.test(v[2]);
 	});
+}
+/* Words added inside a verse look like the verse. But a book's own note is written after all
+ * its chapters, so a chapter newer than that was changed since, or fetched again: it stays. */
+function laterThanItsBook(file) {
+	const dir = file.parent, book = dir && dir.children.find((c) => c instanceof TFile && (c.basename === dir.name || c.basename.startsWith(dir.name + " (")));
+	return !!(book && book !== file && book.stat && file.stat && file.stat.mtime - book.stat.mtime > 6e5);
 }
 
 const keptTemplate = (t) => (t === "adopted"
@@ -3781,7 +3792,6 @@ class BibleSearchView extends ItemView {
 				const x = known(key);
 				return x ? outcome(() => this.plugin.askToRemove(x.key)) : { done: false, message: "" };
 			};
-			win.bibleSearchRefresh = async () => ({ done: await this.plugin.rebuildIndex(), message: "" });
 
 			/* The reader's own marks — highlights, bookmarks and verse notes — are the
 			   one thing that travels the other way, out of the page and into the vault.
@@ -4582,7 +4592,7 @@ class BibleSearchPlugin extends Plugin {
 			if (folder instanceof TFolder) {
 				const files = [], walk = (d) => d.children.forEach((c) => (c instanceof TFolder ? walk(c) : files.push(c)));
 				walk(folder);
-				const ours = await mapPool(files, 16, async (f) => f.extension === "md" && untouchedBibleNote(await this.app.vault.cachedRead(f).catch(() => "")));
+				const ours = await mapPool(files, 16, async (f) => f.extension === "md" && !laterThanItsBook(f) && untouchedBibleNote(await this.app.vault.cachedRead(f).catch(() => "")));
 				if (ours.every(Boolean)) await this.bin(folder);
 				else {
 					for (let i = 0; i < files.length; i++) if (ours[i]) await this.bin(files[i]);

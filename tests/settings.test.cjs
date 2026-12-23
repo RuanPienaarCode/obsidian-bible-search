@@ -139,6 +139,17 @@ test('removing-a-bible-keeps-chapters-the-reader-wrote-in', async () => {
   t.ok(read('Bible/KJV/John/John 1.md') && read(MARKS) === '{"h":1}', 'the other Bible and the highlights stay');
   t.ok(vault._trashed.every((f) => /^Bible\/(BSB|search-data\/bd-BSB)/.test(f)), 'and nothing else was touched');
 });
+test('a-link-or-a-few-words-of-the-reader-keep-a-chapter-too', async () => {
+  const linked = 'Bible/BSB/Ruth/Ruth 1 (BSB).md', later = 'Bible/BSB/John/John 1 (BSB).md';
+  const { show, row, read, p } = await start({ ...bible('BSB'), [linked]: chapter('BSB', 'Ruth', false, '\n[[My sermon]]\n') });
+  // Words added inside a verse look like the verse, but the file is newer than its book's own note.
+  p.app.vault.getAbstractFileByPath(later).stat.mtime += 36e5;
+  held.set('bs-trans', 'KJV'); show();
+  row('Berean Standard Bible').button(/^Remove$/).click(); await settle(); await answer(true);
+  t.ok(read(linked), 'a line that is only a link was written by the reader');
+  t.ok(read(later), 'a chapter changed after its book was downloaded stays');
+  t.ok(notices.some((m) => /^2 notes in Bible\/BSB were kept/.test(m)), notices.join('|'));
+});
 test('an-untouched-bible-goes-in-one-piece', async () => {
   const { show, row, vault } = await start({ ...bible('BSB') });
   held.set('bs-trans', 'KJV'); show();
