@@ -3527,6 +3527,7 @@ class BibleSearchView extends ItemView {
 		const gen = ++this.renderGen;
 		this.renderFailed = false;
 		const container = this.contentEl;
+		this.keepPlace();   // before releaseBlob() lets go of the frame
 		container.empty();
 		container.addClass("bible-search-view");
 		container.style.minHeight = ""; // both recomputed by fitFrame once the frame mounts
@@ -3684,6 +3685,16 @@ class BibleSearchView extends ItemView {
 		});
 	}
 
+	/* A page made again (a Bible added, a note refreshed) opens where the reader was. The old
+	   page says where that is in its own words, held here until the new one is there to be told. */
+	keepPlace() {
+		try { this.where = this.frame?.contentWindow?.bibleSearchWhere?.() || this.where; } catch (e) { /* page gone — fine */ }
+	}
+
+	isBusy() {
+		try { return this.frame?.contentWindow?.bibleSearchBusy?.() === true; } catch (e) { return false; }
+	}
+
 	// Hand the mounted page, or the reason there is none, to everything waiting on it.
 	settlePage(err, win) {
 		const waiting = this._pageWaiters;
@@ -3759,7 +3770,7 @@ class BibleSearchView extends ItemView {
 				}
 			};
 			win.bibleSearchShelf = () => JSON.stringify(shelfOf(this.app, this.plugin.settings).filter((x) => !x.own)
-				.map((x) => ({ kind: x.kind, key: x.key, name: x.name, size: mbText(x.mb), has: x.has, shown: x.shown })));
+				.map((x) => ({ kind: x.kind, key: x.key, name: x.name, what: x.what, size: mbText(x.mb), has: x.has, shown: x.shown })));
 			win.bibleSearchAdd = async (key, say) => {
 				const x = known(key);
 				if (!x) return { done: false, message: "" };
@@ -3804,6 +3815,9 @@ class BibleSearchView extends ItemView {
 			   read, and the first new highlight overwrites it with the local copy.
 			   bibleSearchHostReady is the page's own hook; templates from before it
 			   existed expose loadMarks as a plain global, which does the same read. */
+			const where = this.where;
+			this.where = null;
+			try { if (where) win.bibleSearchReturn?.(where); } catch (e) { /* it starts as it always does */ }
 			const reread = win.bibleSearchHostReady || win.loadMarks;
 			if (typeof reread === "function") {
 				try {
@@ -4754,28 +4768,29 @@ class BibleSearchPlugin extends Plugin {
 		try {
 			if (!ref.trim()) { await this.activateView(); return; }
 			if (!(await this.openPassage(ref))) {
-				new Notice('Bible Search isn\'t set up in this vault yet — open Settings → Bible Search → Open setup.', 8000);
+				new Notice("There is no Bible in this vault yet. Open Bible Search to add one.", 8000);
 			}
 		} catch (e) {
 			new Notice("Bible Search: " + (e && e.message ? e.message : e), 8000);
 		}
 	}
 
-	refreshViews() {
+	refreshViews(wait = 300) {
 		// The external 20 MB write fires "modify" more than once, sometimes mid-write.
 		// Debounce so open views re-render once, after the writes settle — avoids torn
 		// reads and back-to-back renders.
 		clearTimeout(this._refreshTimer);
 		if (this._unloaded) return;   // a rebuild can outlive the plugin being disabled
 		this._refreshTimer = setTimeout(() => {
+			const views = this.app.workspace.getLeavesOfType(VIEW_TYPE).map((l) => l.view).filter((v) => v instanceof BibleSearchView);
+			// Someone is writing a note in it: the new page can wait until they are done.
+			if (views.some((v) => v.isBusy())) { this.refreshViews(1500); return; }
 			// The file was rewritten — drop the cached Blob so the re-render reads the
 			// new bytes. (render() also guards on mtime/size; this frees the stale
 			// 20 MB immediately rather than waiting for the next createObjectURL.)
 			this.releaseHtmlBlob();
-			for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE)) {
-				if (leaf.view instanceof BibleSearchView) leaf.view.render();
-			}
-		}, 300);
+			for (const v of views) v.render();
+		}, wait);
 	}
 
 	// Debounced like refreshViews(): a sync can write a file in several steps.

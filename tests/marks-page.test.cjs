@@ -140,7 +140,7 @@ test('failed-save-does-not-beat-later-change', async () => {
   const { process, create } = d.vault;
   d.vault.process = d.vault.create = async () => { throw new Error('disk full'); };
   p.swatch('s1');
-  await until(() => /disk full/.test(p.said()), 'the reader is told');
+  await until(() => /could not be saved in the vault/.test(p.said()) && !/disk full/.test(p.said()), 'the reader is told');
   await sleep(20);
   const later = Date.now();
   await sleep(20);
@@ -160,7 +160,7 @@ test('note-saved-by-a-file-change-reports-back', async () => {
   d.vault.process = async () => { throw new Error('disk full'); };
   p.type('mine, longer');
   d.sync(marks({ hl: { [V3]: 's2' } }));
-  await until(() => /disk full/.test(p.said()), 'a failure is told too');
+  await until(() => /could not be saved in the vault/.test(p.said()) && !/disk full/.test(p.said()), 'a failure is told too');
 });
 test('local-copy-does-not-beat-late-file', async () => {
   localStorage.setItem('bs-marks', JSON.stringify(marks({ hl: { [V1]: 's2', [V2]: 's1' }, changed: { hl: { [V1]: 9e14 } } })));
@@ -203,7 +203,7 @@ test('empty-file-freezes-then-recovers', async () => {
   for (const bad of ['', '[]', '{"v":1']) {
     const d = await device(bad), p = await pane(d);
     await p.notes(1);
-    ok(/couldn’t be read/.test(p.said()), 'the reader is told');
+    ok(/could not be read/.test(p.said()), 'the reader is told');
     p.swatch('s1');
     await sleep(100);
     eq(d.text(), bad, 'nothing is written');

@@ -212,7 +212,7 @@ const bridge = (p) => {
 test('the-page-can-see-add-and-remove-extras-by-name-only', async () => {
   const at = T.ONTHISDAY_PACK_PATH, { p, read, vault } = await start(), win = bridge(p);
   const shelf = () => JSON.parse(win.bibleSearchShelf());
-  t.eq(shelf().find((x) => x.key === 'onthisday'), { kind: 'extra', key: 'onthisday', name: 'On this day', size: '0.1 MB', has: false, shown: false }, 'what the page is told');
+  t.eq(shelf().find((x) => x.key === 'onthisday'), { kind: 'extra', key: 'onthisday', name: 'On this day', what: T.EXTRAS.find((x) => x.key === 'onthisday').what, size: '0.1 MB', has: false, shown: false }, 'what the page is told');
   t.eq(shelf().filter((x) => x.kind === 'bible').map((x) => [x.key, x.has]), [['BSB', false], ['KJV', true], ['WEB', false]], 'Bibles too');
   t.eq(asked.length, 0, 'telling downloads nothing');
   for (const bad of ['nope', '../x', { toString: () => 'onthisday' }, '__proto__', undefined]) t.eq((await win.bibleSearchAdd(bad)).done, false, 'a name we do not know is refused');

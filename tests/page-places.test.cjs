@@ -826,6 +826,211 @@ test('nothing_marked_yet_says_how_to_begin', async () => {
   ok(/bookmark/i.test($('#results').textContent), 'each filter says its own: ' + $('#results').textContent);
 }, both);
 
+/* ── what is not in the vault yet, and what is ── The plugin says which Bibles and extras
+   there are; the page offers them where a reader would look. */
+test('explore_offers_what_is_not_there_with_its_size', async () => {
+  go('explore');
+  const off = () => [...document.querySelectorAll('#explore .off')].filter(seen);
+  eq(off().map((e) => e.querySelector('b').textContent), ['Dictionary', 'Prayers', 'On this day', 'Church history'], 'the extras that are not there');
+  ok(!$('#explore [data-exp="words"]') && !$('#explore [data-exp="timeline"]'), 'none of them opens, and what cannot be had is not named');
+  const b = $('#explore [data-get="words"]');
+  eq([b.textContent.trim(), b.getAttribute('aria-label')], ['3.1 MB', 'Download Dictionary, 3.1 MB'], 'the button says how large');
+  ok(b.getBoundingClientRect().height >= (innerWidth < 700 ? 44 : 36), 'and is easy to press');
+  let end; ADD = (key, say) => { ADDED.push(key); say('Downloading…'); return new Promise((r) => { end = r; }); };
+  tap(b);
+  await until(() => /Downloading…/.test(off()[0].textContent), 'it says what is going on');
+  ok(!$('#explore [data-get="words"]'), 'and cannot be pressed twice');
+  go('home'); go('explore');
+  ok(/Downloading…/.test(off()[0].textContent), 'also after looking elsewhere');
+  end({ done: false, message: 'There is no internet connection. Nothing is lost.' });
+  await until(() => /no internet connection/.test(off()[0].textContent), 'why it stopped');
+  eq($('#explore [data-get="words"]').textContent.trim(), 'Try again', 'and what to do');
+  ADD = async (key) => { ADDED.push(key); return { done: false, message: '' }; };
+  tap($('#explore [data-get="words"]'));
+  await until(() => $('#explore [data-get="words"]').textContent.trim() === '3.1 MB', 'stopped by the reader: as it was');
+  eq(ADDED, ['words', 'words'], 'asked for twice');
+}, { ...both, bare: true, shelf: {} });
+test('an_older_plugin_or_none_offers_nothing_it_cannot_do', async () => {
+  go('explore');
+  ok(!$('#explore .off') && !$('[data-get]'), 'no download');
+  go('map'); await sleep(100);
+  ok(/not in your vault yet/.test($('#results').textContent) && !$('[data-get]'), $('#results').textContent);
+}, { bare: true });
+test('an_extra_switched_off_is_not_listed_as_missing', async () => {
+  go('explore');
+  const b = $('#explore [data-get="prayers"]');
+  eq(b.textContent.trim(), 'Show', 'it is there, and can be shown again');
+}, { bare: true, shelf: { prayers: { has: true, shown: false } } });
+test('the_map_that_is_not_there_can_be_had_from_the_map', async () => {
+  go('map');
+  await until(() => $('#results [data-get="places"]'), 'the button');
+  ok(/The maps are not in your vault yet/.test($('#results').textContent), 'in words');
+  eq($('#results [data-get="places"]').textContent.trim(), 'Download, 1.7 MB', 'with the size');
+  tap($('#results [data-get="places"]')); await sleep(50);
+  eq(ADDED, ['places'], 'asked of the plugin');
+}, { ...both, bare: true, shelf: {} });
+test('the_dictionary_that_is_not_there_can_be_had_from_a_verse', async () => {
+  await openVerse('KJV', JOHN, 3, 16);
+  tap($('.study [data-sub="words"]'));
+  await until(() => $('.study [data-get="words"]'), 'the button');
+  ok(/not in your vault yet/.test($('.study-body').textContent), 'in words');
+  eq($('.study [data-get="words"]').textContent.trim(), 'Download, 3.1 MB', 'with the size');
+}, { ...both, bare: true, shelf: {} });
+test('compare_offers_the_bibles_that_are_not_there', async () => {
+  await openVerse('KJV', JOHN, 3, 16);
+  tap($('.study [data-sub="compare"]'));
+  await until(() => document.querySelectorAll('.cmp section').length === 3 && !/Loading/.test($('.cmp').textContent), 'three Bibles');
+  const last = document.querySelectorAll('.cmp section')[2];
+  ok(/World English Bible/.test(last.textContent) && /Not in your vault yet/.test(last.textContent), last.textContent);
+  eq(last.querySelector('[data-get="WEB"]').textContent.trim(), 'Download, 9 MB', 'with the size');
+  tap(last.querySelector('[data-get="WEB"]')); await sleep(50);
+  eq(ADDED, ['WEB'], 'asked of the plugin');
+}, { ...both, shelf: {} });
+test('what_is_there_can_be_removed_where_it_is_used', async () => {
+  go('explore'); selectSource('prayers', true);
+  await until(() => seen($('#own')), 'the line at the foot');
+  ok(/In your vault, 0\.1 MB/.test($('#own').textContent), $('#own').textContent);
+  tap($('#own [data-drop]')); await sleep(50);
+  eq(DROPPED, ['prayers'], 'the plugin is asked, and asks again itself');
+  selectSource('topics'); ok(!seen($('#own')), 'a reader’s own notes have no such line');
+  selectSource('bible'); ok(!seen($('#own')), 'nor has the search');
+}, { ...both, shelf: { prayers: { has: true, shown: true } } });
+test('the_maps_of_the_map_can_be_added_and_removed', async () => {
+  Atlas.goTo('more'); go('map'); await mapShows();
+  await until(() => $('.atlas [data-get="plates"]'), 'old maps that are not there');
+  ok(/Old maps/.test($('.atlas [data-shelf="plates"]').parentNode.textContent), 'named');
+  eq($('.atlas [data-get="plates"]').textContent.trim(), 'Download, 5.7 MB', 'with the size');
+  tap($('.atlas [data-get="plates"]')); await sleep(50);
+  eq(ADDED, ['plates'], 'asked of the plugin');
+  tap($('.atlas [data-drop="places"]')); await sleep(50);
+  eq(DROPPED, ['places'], 'and the maps can go');
+}, { ...both, shelf: { places: { has: true, shown: true } } });
+
+/* ── when something cannot be read ── */
+test('a_file_that_cannot_be_read_is_said_plainly_everywhere', async () => {
+  const real = window.bibleSearchLoadData, RAW = /ENOENT|\.json|\/vault|payload|JSON|undefined/;
+  const broken = [async () => { throw new Error("ENOENT: no such file or directory, open '/vault/Bible/search-data/x.json'"); }, async () => '{"half'];
+  for (const load of broken) {
+    window.bibleSearchLoadData = load; Object.keys(_dcache).forEach((k) => delete _dcache[k]); Object.keys(_pcache).forEach((k) => delete _pcache[k]);
+    go('search'); await search('shepherd');
+    await until(() => $('#results .fault'), 'the search says so');
+    ok(!RAW.test(document.body.innerText), 'in words: ' + $('#results').textContent);
+    ok(/King James|KJV|Berean|BSB/.test($('#results').textContent) && /sync/.test($('#results').textContent), 'which Bible, and why it may be: ' + $('#results').textContent);
+    await openVerse('KJV', JOHN, 3, null);
+    await until(() => $('#reader .fault'), 'the reader says so');
+    ok(!RAW.test($('#reader').innerText), $('#reader').innerText);
+    closeReader();
+    go('explore'); selectSource('words'); await search('love');
+    await until(() => $('#results .fault'), 'the dictionary says so');
+    ok(!RAW.test($('#results').innerText) && /dictionary/i.test($('#results').innerText), $('#results').innerText);
+  }
+  window.bibleSearchLoadData = real;
+  tap($('#results .fault [data-retry]'));
+  await until(() => !$('#results .fault') && /love/i.test($('#results').textContent), 'and Try again tries again');
+  window.bibleSearchLoadData = broken[0]; Object.keys(_dcache).forEach((k) => delete _dcache[k]);
+  await openVerse('KJV', JOHN, 3, null);
+  window.bibleSearchLoadData = real;
+  tap($('#reader .fault [data-retry]'));
+  await until(() => $('.rv[data-v="16"]'), 'in the reader too');
+}, both);
+test('words_the_plugin_wrote_for_the_reader_are_shown_as_they_are', async () => {
+  window.bibleSearchLoadData = async () => { throw Object.assign(new Error('The King James Version could not be found in this vault. It may still be syncing.'), { plain: true }); };
+  go('search'); await search('shepherd');
+  await until(() => /could not be found in this vault/.test($('#results').textContent), 'as written');
+});
+test('a_map_that_cannot_be_read_can_be_tried_again', async () => {
+  const real = window.bibleSearchLoadData;
+  window.bibleSearchLoadData = async () => { throw new Error('ENOENT /vault/mp.json'); };
+  go('map');
+  await until(() => $('#results .fault'), 'said');
+  ok(!/ENOENT|json/.test($('#results').innerText), $('#results').innerText);
+  window.bibleSearchLoadData = real;
+  tap($('#results .fault [data-retry]'));
+  await mapShows();
+});
+test('marks_that_cannot_be_read_or_saved_are_said_plainly', async () => {
+  window.bibleSearchLoadMarks = async () => { throw new Error('ENOENT /vault/marks.json'); };
+  await loadMarks();
+  ok(marksFrozen && !/ENOENT|json/.test(marksFrozen) && /could not be read/.test(marksFrozen) && /sync/.test(marksFrozen), marksFrozen);
+  window.bibleSearchLoadMarks = async () => null; await loadMarks();
+  window.bibleSearchSaveMarks = Object.assign(async () => { throw new Error('EACCES /vault/marks.json'); }, { merges: true });
+  const said = await flushMarks();
+  ok(said && !/EACCES|json/.test(said) && /could not be saved/.test(said), said);
+});
+
+/* ── the page is made again while it is being read ── */
+test('the_page_comes_back_to_where_it_was', [async () => {
+  await openVerse('BSB', JOHN, 3, 16);
+  tap($('.study [data-sub="compare"]'));
+  await until(() => $('.cmp'), 'comparing');
+  sessionStorage.setItem('was', bibleSearchWhere());
+}, async () => {
+  await until(() => !$reader.hidden && $('.study .cmp'), 'the same verse, still comparing');
+  eq([curNav.t, curNav.ch, $('.rv.studying').dataset.v], ['BSB', 3, '16'], 'in the same Bible');
+  go('explore'); selectSource('words', true); await search('love');
+  sessionStorage.setItem('was', bibleSearchWhere());
+}, async () => {
+  await until(() => seen($('#tool')) && source === 'words' && $q.value === 'love', 'a list, with what was typed');
+  go('explore'); sessionStorage.setItem('was', bibleSearchWhere());
+}, async () => {
+  await until(() => seen($('#explore')), 'a place');
+  Atlas.goTo('more'); go('map'); await mapShows();
+  await until(() => $('.at-sheet h2') || $('.atlas h2'), 'More');
+  sessionStorage.setItem('was', bibleSearchWhere());
+}, async () => {
+  await mapShows();
+  await until(() => /Sources/.test($('.atlas').textContent) && seen([...document.querySelectorAll('.atlas h2')].find((h) => h.textContent === 'More')), 'and the map with its panel');
+  sessionStorage.setItem('was', '{"place":"nonsense","read":{"b":999}}');
+}, async () => { await sleep(100); ok(['home', 'start', 'explore', 'tool'].some((b) => seen(document.getElementById(b))) || !$reader.hidden, 'nonsense still opens the page'); }], { ...both, back: true });
+test('a_note_being_written_is_not_interrupted', async () => {
+  eq(bibleSearchBusy(), false, 'nothing is being written');
+  await openVerse('KJV', JOHN, 3, 16);
+  await until(() => $('.study .mk-note'), 'the card');
+  $('.study .mk-note').focus();
+  eq(bibleSearchBusy(), true, 'the note is in use');
+  $('.study .mk-note').blur();
+  eq(bibleSearchBusy(), false, 'and no longer');
+});
+test('a_choice_made_in_the_settings_shows_at_once', async () => {
+  await openVerse('KJV', JOHN, 3, null);
+  await until(() => $('.rv'), 'reading');
+  localStorage.setItem('bs-size', '27'); localStorage.setItem('bs-theme', 'dark'); localStorage.setItem('bs-trans', 'BSB');
+  bibleSearchReadingChanged();
+  eq([getComputedStyle(document.documentElement).getPropertyValue('--fs').trim(), document.documentElement.dataset.theme], ['27px', 'dark'], 'size and colours');
+  await until(() => curNav.t === 'BSB', 'and the translation');
+  localStorage.removeItem('bs-theme'); bibleSearchReadingChanged();
+  eq(document.documentElement.dataset.theme, 'light', 'back to following');
+});
+
+/* ── small things that were not true ── */
+test('on_this_day_says_when_today_has_nothing', async () => {
+  const day = otdTodayKey(), all = otd();
+  delete all[day]; otdKeys = null;
+  go('explore');
+  ok(/^Next entry: \d+ [A-Z][a-z]+$/.test($('#explore [data-exp="onthisday"] small').textContent), $('#explore [data-exp="onthisday"] small').textContent);
+  selectSource('onthisday');
+  ok(/Nothing is listed for \d+ [A-Z][a-z]+\. The next entry is \d+ [A-Z][a-z]+\./.test($('#status').textContent), $('#status').textContent);
+  all[day] = Object.values(all)[0]; otdKeys = null;
+  selectSource('topics'); selectSource('onthisday');
+  ok(/^Today/.test($('#status').textContent), $('#status').textContent);
+  go('explore'); ok(/^Today: /.test($('#explore [data-exp="onthisday"] small').textContent), 'and Explore says what');
+});
+test('the_foot_of_explore_is_true_and_plain', async () => {
+  go('explore');
+  const about = $('#explore .about').textContent;
+  ok(!/NLT|ESV|AMP\b|FAQ answers|payload|embed/.test(about), about);
+  ok(/BSB/.test(about) && /KJV/.test(about), 'and names the Bibles that are there: ' + about);
+});
+test('no_paragraph_marks_and_no_plus_signs', async () => {
+  const say = (t) => !/¶/.test(t);
+  await openVerse('KJV', JOHN, 3, null); await until(() => $('.rv'), 'reading');
+  ok(say($('#reader').textContent), 'no ¶ in a chapter');
+  go('search'); await search('shepherd crook sentence');
+  ok(!/”\s*\+\s*“|"\s*\+\s*"/.test($('#status').textContent), $('#status').textContent);
+  await search('Verse sentence');
+  ok(!/”\s*\+\s*“|"\s*\+\s*"/.test($('#status').textContent) && say($('#results').textContent), $('#status').textContent);
+}, both);
+
 /* The page's own tools, and the host. Runs before any script of the page. */
 function host(cfg) {
   if (location.port === '') return;
@@ -851,6 +1056,16 @@ function host(cfg) {
   addEventListener('load', () => {
     window.bibleSearchLoadData = async (id) => { const r = await fetch('/data/' + id); if (!r.ok) throw new Error('no ' + id); return r.text(); };
     if (cfg.settings) window.bibleSearchOpenSettings = () => {};
+    if (cfg.shelf) {
+      Object.assign(window, { ADDED: [], DROPPED: [], ADD: async (key) => { ADDED.push(key); return { done: true, message: '' }; } });
+      const thing = (kind, key, name, size, what) => ({ kind, key, name, size, what, has: false, shown: false, ...cfg.shelf[key] });
+      window.bibleSearchShelf = () => JSON.stringify([thing('bible', 'BSB', 'Berean Standard Bible', '9 MB'), thing('bible', 'KJV', 'King James Version', '9 MB'), thing('bible', 'WEB', 'World English Bible', '9 MB'),
+        thing('extra', 'words', 'Dictionary', '3.1 MB', 'Look up words'), thing('extra', 'places', 'Maps', '1.7 MB', 'See where a chapter happened'), thing('extra', 'plates', 'Period maps', '5.7 MB', 'Ten old maps'),
+        thing('extra', 'prayers', 'Prayers', '0.1 MB', '80 prayers'), thing('extra', 'churchhistory', 'Church history', '0.2 MB', 'A family tree'), thing('extra', 'onthisday', 'On this day', '0.1 MB', 'Church calendar')]);
+      window.bibleSearchAdd = (key, say) => ADD(key, say);
+      window.bibleSearchRemove = async (key) => { DROPPED.push(key); return { done: false, message: '' }; };
+    }
+    if (cfg.back && sessionStorage.getItem('was')) window.bibleSearchReturn(sessionStorage.getItem('was'));
     window.bibleSearchHostReady();
     window.__ready = true;
   });
@@ -859,7 +1074,7 @@ function host(cfg) {
 (async () => {
   const say = 'and this is a sentence long enough to wrap onto a second line on a phone, as most verses do.';
   const data = path.resolve(path.dirname(TEMPLATE), '..', 'data'), read = (f) => fs.readFileSync(path.join(data, f), 'utf8'), notes = {};
-  const chapter = (book, ch, n) => { for (const [t, suffix] of [['KJV', ''], ['BSB', ' (BSB)']]) notes[`Bible/${t}/${book}/${book} ${ch}${suffix}.md`] = Array.from({ length: n }, (_, i) => [i + 1, (REAL[t][`${book} ${ch}`] || {})[i + 1]]).filter(([, w]) => w !== null).map(([v, w]) => `**${v}** ${w || `Verse ${v} of ${book} ${ch}, ${say}`} ^${v}`).join('\n\n') + '\n'; };
+  const chapter = (book, ch, n) => { for (const [t, suffix] of [['KJV', ''], ['BSB', ' (BSB)']]) notes[`Bible/${t}/${book}/${book} ${ch}${suffix}.md`] = Array.from({ length: n }, (_, i) => [i + 1, (REAL[t][`${book} ${ch}`] || {})[i + 1]]).filter(([, w]) => w !== null).map(([v, w]) => `**${v}** ${t === 'KJV' && v === 2 ? '¶ ' : ''}${w || `Verse ${v} of ${book} ${ch}, ${say}`} ^${v}`).join('\n\n') + '\n'; };
   chapter('John', 1, 51); chapter('John', 2, 25); chapter('John', 3, 36); chapter('Ruth', 1, 22); chapter('Ruth', 2, 23); chapter('Psalms', 23, 6); chapter('Genesis', 1, 31);
   for (const b of ['3 John', 'Jude', 'Revelation']) chapter(b, 1, 20);
   const vault = H.makeVault({
@@ -874,8 +1089,11 @@ function host(cfg) {
     'Bible/search-data/bx.json': '{}', 'Bible/search-data/xr.json': '{}', 'Bible/search-data/cm-42.json': '{}',
   });
   await T.buildSearchIndex({ vault }, 'Bible Search.html');
+  // The same Bibles in a vault with no extras and no notes.
+  const bare = H.makeVault({ ...notes, 'Bible/bible-search-template.html': fs.readFileSync(TEMPLATE, 'utf8') });
+  await T.buildSearchIndex({ vault: bare }, 'Bible Search.html');
   const server = http.createServer((req, res) => {
-    const page = req.url === '/page.html', body = vault._store.get(page ? 'Bible Search.html' : 'Bible/search-data/' + req.url.replace('/data/', '') + '.json');
+    const page = /^\/(page|bare)\.html$/.test(req.url), from = req.url === '/bare.html' ? bare : vault, body = from._store.get(page ? 'Bible Search.html' : 'Bible/search-data/' + req.url.replace('/data/', '') + '.json');
     res.writeHead(body === undefined ? 404 : 200, { 'content-type': (page ? 'text/html' : 'text/plain') + '; charset=utf-8' });
     res.end(body || '');
   });
@@ -890,7 +1108,7 @@ function host(cfg) {
       await page.send('Page.enable');
       for (let c; (c = todo.shift());) {
         const load = async () => {
-          await page.send('Page.navigate', { url });
+          await page.send('Page.navigate', { url: c.host.bare ? url.replace('page.html', 'bare.html') : url });
           // `now`: act the moment the page is wired, as a link from Obsidian does.
           for (let i = 0; i < 400 && !(await page.run('location.port !== "" && !!window.__ready').catch(() => false)); i++) await new Promise((r) => setTimeout(r, 10));
           if (!c.host.now) await page.run('sleep(60)');
@@ -905,6 +1123,7 @@ function host(cfg) {
           said.push('ok   ' + c.name);
         } catch (e) { bad++; said.push(`FAIL ${c.name} — ${String(e.message).split('\n').slice(0, process.env.TRACE ? 6 : 1).join('\n')}`); }
         console.log(said[said.length - 1]);
+        await page.run('sessionStorage.clear()').catch(() => {});
         if (script) await page.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: script });
         await page.send('Page.navigate', { url: 'about:blank' });
       }
