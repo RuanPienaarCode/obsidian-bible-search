@@ -349,6 +349,38 @@ test('leaving_the_map_finds_a_list_where_it_was', async () => {
   window.scrollTo = real;
   eq(asked[asked.length - 1], [500, true], 'scrolled once the list was there');
 });
+test('leaving_the_map_finds_the_book_still_open', async () => {
+  for (const [place, id] of [['home', '#home'], ['read', '#start']]) {
+    go(place);
+    if (place === 'read' && !$reader.hidden) { closeReader(); showPlace('read'); }
+    $(id + ' [data-book="42"]').click();
+    ok($(id + ' [data-of="42"]'), 'John is open');
+    go('map');
+    await mapShows();
+    tap($('.atlas .at-top button'));
+    await until(() => seen($(id)), 'back at the books');
+    eq($(id + ' [data-book="42"]').getAttribute('aria-expanded'), 'true', place + ': John is still open');
+    ok($(id + ' [data-of="42"][data-chapter="3"]'), 'with its chapters');
+  }
+}, both);
+test('the_box_of_the_maps_search_stays_while_its_lists_load', async () => {
+  const real = window.bibleSearchLoadData, held = [];
+  STUDY.hm = STUDY.al = 1;                         // the sample has no lists of its own
+  window.bibleSearchLoadData = (id) => /^(hm|al|pl)$/.test(id) ? new Promise((yes, no) => held.push(() => no(new Error('not here')))) : real(id);
+  go('map');
+  await mapShows();
+  tap($('.atlas [data-door="search"]'));
+  await until(() => $('.at-find'), 'the search box');
+  await until(() => held.length, 'its lists are asked for');
+  const box = $('.at-find');
+  box.focus(); box.value = 'Jerusalem'; box.dispatchEvent(new Event('input', { bubbles: true }));
+  box.setSelectionRange(3, 3);
+  held.forEach((f) => f());
+  await sleep(200);
+  ok(box.isConnected && document.activeElement === box, 'the same box, so a phone keeps its keyboard up');
+  eq([box.value, box.selectionStart], ['Jerusalem', 3], 'with the words and the place in them');
+  ok(/Jerusalem/.test($('.at-list').textContent), 'and what it found');
+}, both);
 test('old_search_words_are_marked_only_in_what_the_search_opened', async () => {
   go('search');
   await search('sentence');
