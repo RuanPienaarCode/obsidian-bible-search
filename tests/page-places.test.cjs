@@ -298,6 +298,86 @@ test('the_map_opens_beside_the_menu_and_goes_back_to_the_chapter', async () => {
   $('.atlas .at-map').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
   ok(seen($('#home')), 'and Escape does the same');
 }, both);
+test('a_chapter_left_for_the_map_keeps_its_own_way_back', async () => {
+  go('search');
+  await search('sentence');
+  await openVerse('KJV', JOHN, 3);
+  const said = $('.reader-close').textContent;
+  ok(/Back to your search/.test(said), said);
+  showOnMap('book', '42,3');
+  await mapShows();
+  eq(mapBackSays(), 'Back to John 3', 'the map knows the chapter');
+  tap($('.atlas .at-top button'));
+  await until(() => $('.reader .ct') && $('.reader .ct').textContent === 'John 3', 'the chapter');
+  eq($('.reader-close').textContent, said, 'which still knows the search');
+  tap($('.reader-close'));
+  ok(seen($('#results')) && source === 'bible' && $('#q').value === 'sentence', 'and goes back to it');
+  // A chapter opened from the map, and the map opened again from there.
+  go('home'); go('map');
+  await openVerse('KJV', JOHN, 3);
+  showOnMap('book', '42,3');
+  await mapShows();
+  eq(mapBackSays(), 'Back to John 3', 'the chapter that was being read');
+  tap($('.atlas .at-top button'));
+  await until(() => $('.reader .ct'), 'it');
+  $('.reader-close').click();
+  ok(seen($('#home')), 'and then where the first map was opened');
+});
+test('a_page_opened_at_its_top_shows_the_places', async () => {
+  await openVerse('KJV', JOHN, 3);
+  scrollTo({ top: 400, behavior: 'instant' });
+  await until(() => document.body.classList.contains('tuck'), 'the row slides away');
+  await openVerse('KJV', JOHN, 2, null, -1);
+  await sleep(100);
+  ok(!document.body.classList.contains('tuck'), 'and is back at the top of another chapter');
+  scrollTo({ top: 400, behavior: 'instant' });
+  await until(() => document.body.classList.contains('tuck'), 'away again');
+  await openVerse('KJV', JOHN, 3, 1);
+  await sleep(100);
+  ok(scrollY <= 80 && !document.body.classList.contains('tuck'), 'and at a first verse: ' + scrollY);
+}, { sizes: [phone] });
+test('leaving_the_map_finds_a_list_where_it_was', async () => {
+  go('search');
+  await search('sentence');
+  document.querySelector('#results').style.minHeight = '3000px';
+  scrollTo({ top: 500, behavior: 'instant' });
+  await sleep(100);
+  go('map');
+  await mapShows();
+  const real = window.scrollTo, asked = []; window.scrollTo = (o) => { asked.push([o.top, !!$('#results [data-open]')]); real.call(window, o); };
+  tap($('.atlas .at-top button'));
+  await sleep(300);
+  window.scrollTo = real;
+  eq(asked[asked.length - 1], [500, true], 'scrolled once the list was there');
+});
+test('old_search_words_are_marked_only_in_what_the_search_opened', async () => {
+  go('search');
+  await search('sentence');
+  await openVerse('KJV', JOHN, 3);
+  const marked = () => $('.reader-body').innerHTML.includes(highlight('sentence', ['sentence']));
+  ok(marked(), 'a chapter opened from the search shows them');
+  tap($('.reader-close'));
+  go('home');
+  await openVerse('KJV', JOHN, 3);
+  ok(!marked(), 'one opened from Home does not');
+  openNote('topics', 0);
+  ok(!marked(), 'nor a note followed from there');
+  closeReader();
+  go('search');
+  await search('');
+  await openVerse('KJV', JOHN, 3);
+  ok(!marked(), 'nor one opened after the box was emptied');
+});
+test('closing_a_chapter_from_home_finds_the_book_open_and_the_focus_on_it', async () => {
+  go('home');
+  $('#home [data-book="42"]').click();
+  const ch = $('#home [data-of="42"][data-chapter="3"]');
+  ch.focus(); ch.click();
+  await until(() => $('.reader .ct'), 'the chapter');
+  closeReader();
+  eq($('#home [data-book="42"]').getAttribute('aria-expanded'), 'true', 'John is still open');
+  eq([document.activeElement.dataset.of, document.activeElement.dataset.chapter], ['42', '3'], 'on the same chapter');
+});
 test('settings_shows_only_when_the_plugin_offers_it', async () => { ok(![...document.querySelectorAll('[data-settings]')].some(seen), 'an older plugin: no button'); go('explore'); ok(![...document.querySelectorAll('[data-settings]')].some(seen), 'anywhere'); });
 test('settings_opens_the_plugins_settings', async () => {
   let n = 0; window.bibleSearchOpenSettings = () => { n++; };
@@ -356,6 +436,8 @@ function host(cfg) {
   // A place is chosen with its own button: the menu's, or on a phone the header's for searching.
   window.go = (p) => { const b = [...document.querySelectorAll(`#places [data-place="${p}"], .reader-head [data-place="${p}"], #home [data-place="${p}"]`)].find(seen); if (b) tap(b); else if (p === 'search') { go('home'); go('search'); } else throw new Error('no button for ' + p); };
   window.search = (q) => { const b = document.getElementById('q'); b.value = q; b.dispatchEvent(new Event('input', { bubbles: true })); return sleep(320); };
+  window.mapShows = () => until(() => seen($('.atlas')) && $('.atlas canvas').width > 0, 'the map');
+  window.mapBackSays = () => $('.atlas .at-top button').textContent.trim();
   const key = (b, c, v) => (b * 256 + c) * 256 + v;
   window.MARKS_SAMPLE = { v: 1, sets: [{ id: 's1', name: 'Promises', color: '#e0b34a' }], hl: { [key(42, 3, 3)]: 's1' }, bm: { [key(42, 3, 16)]: 1 }, nt: { [key(42, 3, 3)]: { t: 'Born again: a new start.', m: 2000 }, [key(7, 1, 16)]: { t: 'Ruth stays.', m: 1000 } } };
   addEventListener('load', () => {
@@ -411,7 +493,7 @@ function host(cfg) {
           await page.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'light' }] });
           await page.send('Storage.clearDataForOrigin', { origin: new URL(url).origin, storageTypes: 'local_storage' });
           script = (await page.send('Page.addScriptToEvaluateOnNewDocument', { source: `(${host})(${JSON.stringify(c.host)})` })).identifier;
-          for (const step of c.steps) { await load(); await page.run(`(${step})()`); asserted += await page.run('asserted'); }
+          for (const step of c.steps) { await load(); await page.run(`(${step})()`); const n = await page.run('asserted'); asserted += n; }
           said.push('ok   ' + c.name);
         } catch (e) { bad++; said.push(`FAIL ${c.name} — ${String(e.message).split('\n').slice(0, process.env.TRACE ? 6 : 1).join('\n')}`); }
         console.log(said[said.length - 1]);
