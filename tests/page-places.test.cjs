@@ -113,7 +113,7 @@ test('home_carries_on_from_the_verse_you_reached', [async () => {
   $('.rv[data-v="16"]').scrollIntoView({ block: 'start', behavior: 'instant' });
   await sleep(500);
   go('home');
-  await until(() => /Verse 16 of John 3/.test($('#home .hero').innerText), 'the words of the verse: ' + $('#home .hero').innerText);
+  await until(() => /For God so loved the world/.test($('#home .hero').innerText), 'the words of the verse: ' + $('#home .hero').innerText);
   ok(/You stopped at verse 16/.test($('#home .hero').innerText), 'and where it is: ' + $('#home .hero').innerText);
   eq($('#home h1').textContent, 'John 3', 'the chapter');
 }, async () => {
@@ -129,7 +129,7 @@ test('home_lists_recent_chapters_and_latest_notes', async () => {
   localStorage.setItem('bs-marks', JSON.stringify(MARKS_SAMPLE)); await loadMarks();
   for (const [b, c] of [[7, 1], [7, 2], [JOHN, 1], [JOHN, 2], [JOHN, 3], [18, 23], [JOHN, 3]]) await openVerse('KJV', b, c);
   go('home');
-  await until(() => /Verse 1 of Psalms 23/.test($('#home').innerText), 'the first words of each');
+  await until(() => /The LORD is my shepherd/.test($('#home').innerText), 'the first words of each');
   eq([...document.querySelectorAll('#home [data-recent]')].map((b) => b.querySelector('b').textContent), ['Psalm 23', 'John 2', 'John 1', 'Ruth 2', 'Ruth 1'], 'newest first, each once, without the open one');
   eq([...document.querySelectorAll('#home [data-note]')].map((b) => b.innerText.split('\n')[0]), ['John 3:3', 'Ruth 1:16'], 'notes, latest first');
   tap($('#home [data-note]'));
@@ -439,6 +439,154 @@ test('text_contrast_is_at_least_4_5_in_both_themes', async () => {
   }
 }, both);
 
+/* ── the verse card ── */
+test('a_verse_card_has_the_five_actions_and_a_note', async () => {
+  localStorage.setItem('bs-marks', JSON.stringify({ v: 1, sets: MARKS.sets, hl: {}, bm: {}, nt: {} })); await loadMarks();
+  await openVerse('KJV', JOHN, 3);
+  tap($('.rv[data-v="16"]'));
+  const card = $('.study'), named = (n) => [...card.querySelectorAll('button')].filter(seen).find((b) => (b.getAttribute('aria-label') || b.textContent).trim() === n);
+  eq($('.study h2').textContent, 'John 3:16', 'the card says which verse');
+  for (const n of ['Yellow', 'Amber', 'Rose', 'Plum', 'Indigo', 'Edit colours', 'Bookmark', 'Copy', 'Compare', 'Look up', 'Close']) ok(named(n), 'a button for ' + n);
+  ok(card.getAttribute('aria-label') === 'John 3:16' && /^(region|dialog)$/.test(card.getAttribute('role')), 'the card has a name');
+  const x = named('Close').getBoundingClientRect();
+  ok(x.width >= 44 && x.height >= 44, 'the close button is 44 px: ' + x.width + ' × ' + x.height);
+  tap(named('Rose'));
+  const k = verseKey(JOHN, 3, 16);
+  eq([MARKS.hl[k], $('.rv[data-v="16"]').classList.contains('hl'), named('Rose').getAttribute('aria-pressed')], ['s3', true, 'true'], 'a colour');
+  tap(named('Rose'));
+  eq([MARKS.hl[k], named('Rose').getAttribute('aria-pressed')], [undefined, 'false'], 'pressed again it goes');
+  tap(named('Amber')); tap(named('Remove highlight'));
+  eq(MARKS.hl[k], undefined, 'and there is a button that takes it off');
+  tap(named('Bookmark'));
+  ok(MARKS.bm[k] === 1 && $('.mk-bm').getAttribute('aria-pressed') === 'true', 'a bookmark');
+  const box = $('.mk-note');
+  eq($(`label[for="${box.id}"]`).textContent, 'Your note on John 3:16', 'the note is labelled');
+  box.value = 'So loved.'; box.dispatchEvent(new Event('input', { bubbles: true }));
+  await until(() => $('.mk-said').textContent === 'Saved' && MARKS.nt[k].t === 'So loved.', 'a note saves by itself');
+  tap(named('Close'));
+  ok(!$('.study') && document.activeElement === $('.rv[data-v="16"] .rvn'), 'closed, the verse has the focus');
+}, both);
+test('colours_with_names_of_their_own_show_them', async () => {
+  localStorage.setItem('bs-marks', JSON.stringify(MARKS_SAMPLE)); await loadMarks();
+  await openVerse('KJV', JOHN, 3, 3);
+  const b = $('.mk-pick [data-set="s1"]');
+  ok(/Promises/.test(b.innerText) && b.getAttribute('aria-pressed') === 'true', 'the name a person gave is on the button: ' + b.innerText);
+}, both);
+test('the_card_is_at_the_side_or_a_sheet_and_the_verse_stays_in_sight', async () => {
+  await openVerse('KJV', JOHN, 3);
+  for (const v of [2, 16, 36]) {
+    const p = $(`.rv[data-v="${v}"]`);
+    p.scrollIntoView({ block: 'end', behavior: 'instant' });
+    tap(p); await sleep(350);
+    const c = $('.study').getBoundingClientRect(), r = p.getBoundingClientRect(), wide = innerWidth > 1000;
+    if (wide) ok(c.left >= r.right && Math.round(c.right) === document.documentElement.clientWidth, 'beside the chapter');
+    else ok(Math.round(c.bottom) === innerHeight && c.left === 0 && c.top >= innerHeight * .3, 'at the foot of the screen, with room above: ' + Math.round(c.top));
+    ok(r.top >= $('.reader-head').getBoundingClientRect().bottom - 1 && r.bottom <= (wide ? innerHeight : c.top), `verse ${v} is in sight: ${Math.round(r.top)}–${Math.round(r.bottom)}`);
+  }
+}, both);
+test('a_long_card_scrolls_inside_itself', async () => {
+  await openVerse('KJV', JOHN, 3, 16);
+  tap($('.mk-colours')); await sleep(350);
+  const c = $('.study').getBoundingClientRect(), y = scrollY, b = $('.study-body');
+  ok(c.top > 90 && c.bottom <= innerHeight + 1, 'it stays on the screen');
+  b.scrollTop = 1e4;
+  const e = $('.mk-said').getBoundingClientRect();
+  ok(e.bottom <= innerHeight && scrollY === y, 'its end can be reached');
+}, { sizes: [phone, [820, 700]] });
+test('compare_shows_the_verse_in_every_bible', async () => {
+  await openVerse('BSB', JOHN, 3, 16);
+  const compare = [...document.querySelectorAll('.study button')].find((b) => b.textContent.trim() === 'Compare');
+  tap(compare);
+  await until(() => document.querySelectorAll('.cmp section').length === 2 && !/Loading/.test($('.cmp').textContent), 'both Bibles');
+  const [a, b] = document.querySelectorAll('.cmp section');
+  ok(/Berean Standard Bible/.test(a.textContent) && /reading now/.test(a.textContent) && /one and only Son/.test(a.textContent), 'the one being read is first');
+  ok(/King James Version/.test(b.textContent) && /only begotten Son/.test(b.textContent), 'then the other');
+  eq(document.querySelectorAll('.cmp .scr').length, 2, 'one verse of each');
+  eq($('.study h2').textContent, 'Compare John 3:16', 'under its name');
+  eq([scope, readTrans, Object.keys(_dcache)], ['BSB', 'BSB', ['BSB']], 'and the other Bible is let go again');
+  tap($('.study-up'));
+  ok($('.mk-note') && document.activeElement.textContent.trim() === 'Compare', 'back, at the button it came from');
+  tap(document.activeElement);
+  await until(() => $('[data-readin="KJV"]'), 'again');
+  eq($('[data-readin="KJV"]').textContent, 'Read the chapter in KJV', 'a way into the chapter');
+  tap($('[data-readin="KJV"]'));
+  await until(() => curNav.t === 'KJV' && $('.rv.studying'), 'the chapter in the other Bible');
+  eq($('.rv.studying').dataset.v, '16', 'at the same verse');
+}, both);
+test('compare_says_when_a_bible_leaves_the_verse_out', async () => {
+  await openVerse('KJV', JOHN, 2, 25);
+  tap([...document.querySelectorAll('.study button')].find((b) => b.textContent.trim() === 'Compare'));
+  await until(() => /not in this Bible/.test($('.cmp section:last-child').textContent), 'it says so');
+  ok(!$('[data-readin="KJV"]'), 'and the one being read offers no way to itself');
+});
+test('look_up_finds_the_words_behind_the_verse', async () => {
+  await openVerse('KJV', JOHN, 3, 16);
+  tap([...document.querySelectorAll('.study button')].find((b) => b.textContent.trim() === 'Look up'));
+  await until(() => document.querySelectorAll('.lk-pick button').length >= 3, 'the words of the verse');
+  const words = [...document.querySelectorAll('.lk-pick button')].map((b) => b.textContent);
+  ok(words.includes('God') && words.includes('loved') && !words.includes('the'), 'the ones that carry meaning: ' + words);
+  ok(/θεός/.test($('.lk-word').textContent) && /a deity/.test($('.lk-word').textContent), 'the plainest word first, with what it means: ' + $('.lk-word').textContent);
+  tap([...document.querySelectorAll('.lk-pick button')].find((b) => b.textContent === 'loved'));
+  await until(() => /ἀγαπάω/.test($('.lk').textContent), 'the Greek word');
+  ok(/agapáō/.test($('.lk').textContent) && /to love/.test($('.lk').textContent), 'how it sounds and what it means');
+  ok(!/אָהַב/.test($('.lk').textContent), 'a New Testament verse looks in the Greek');
+  tap([...document.querySelectorAll('.lk-pick button')].find((b) => b.textContent === 'world'));
+  await until(() => /κόσμος/.test($('.lk').textContent), 'another word');
+  await openVerse('KJV', 18, 23, 1);
+  tap([...document.querySelectorAll('.study button')].find((b) => b.textContent.trim() === 'Look up'));
+  await until(() => $('.lk-pick button'), 'an Old Testament verse');
+  tap([...document.querySelectorAll('.lk-pick button')].find((b) => b.textContent === 'shepherd'));
+  await until(() => /רָעָה/.test($('.lk').textContent), 'looks in the Hebrew');
+}, both);
+test('verses_are_reached_marked_and_left_by_keyboard', async () => {
+  const press = (key, extra) => { const e = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...extra }); document.activeElement.dispatchEvent(e); return e; };
+  await openVerse('KJV', JOHN, 3);
+  const stops = [...document.querySelectorAll('.rvn')].filter((b) => b.tabIndex === 0);
+  eq(stops.map((b) => b.textContent), ['1'], 'one stop for the whole chapter');
+  stops[0].focus();
+  press('ArrowDown'); press('ArrowDown'); press('ArrowUp'); press('ArrowDown');
+  const n = document.activeElement;
+  eq([n.textContent, n.tabIndex, stops[0].tabIndex], ['3', 0, -1], 'up and down move between the verses');
+  ok(/^Verse 3\b/.test(n.getAttribute('aria-label')) && n.getAttribute('aria-expanded') === 'false', 'a verse says its number: ' + n.getAttribute('aria-label'));
+  n.click();
+  eq(n.getAttribute('aria-expanded'), 'true', 'it says it is open');
+  ok($('.study').contains(document.activeElement), 'and the focus is in the card');
+  tap($('.mk-pick [data-set]')); tap($('.mk-bm'));
+  ok(/highlighted yellow/i.test(n.getAttribute('aria-label')) && /bookmarked/.test(n.getAttribute('aria-label')), 'it says how it is marked: ' + n.getAttribute('aria-label'));
+  tap([...document.querySelectorAll('.study button')].find((b) => b.textContent.trim() === 'Compare'));
+  press('Escape');
+  ok($('.study .mk-note'), 'Escape leaves the comparison first');
+  press('Escape');
+  ok(!$('.study') && document.activeElement === n && !$('#reader').hidden, 'then the card, back at the verse');
+  eq(n.getAttribute('aria-expanded'), 'false', 'which is closed');
+  press('Escape');
+  ok($('#reader').hidden, 'and then the chapter');
+}, both);
+test('the_arrow_keys_keep_the_verse_clear_of_the_sheet', async () => {
+  await openVerse('KJV', JOHN, 3, 10);
+  await sleep(100);
+  const n = $('.rv[data-v="10"] .rvn'); n.focus();
+  for (let i = 0; i < 5; i++) document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }));
+  const r = $('.rv[data-v="15"]').getBoundingClientRect();
+  ok(document.activeElement.textContent === '15' && r.bottom <= $('.study').getBoundingClientRect().top, 'verse 15 is above it');
+}, { sizes: [phone] });
+
+/* Real words where a case needs them; null is a verse that Bible leaves out. The dictionary's rows are Strong's. */
+const REAL = {
+  KJV: { 'John 3': { 16: 'For God so loved the world, that he gave his only begotten Son, that whosoever believeth in him should not perish, but have everlasting life.' },
+    'Psalms 23': { 1: 'The LORD is my shepherd; I shall not want.' } },
+  BSB: { 'John 3': { 16: 'For God so loved the world that He gave His one and only Son, that everyone who believes in Him shall not perish but have eternal life.' },
+    'John 2': { 25: null }, 'Psalms 23': { 1: 'The LORD is my shepherd; I shall not want.' } },
+};
+const LEX = [
+  ['H157', 'אָהַב', 'ʼâhab', 'aw-hab', 'to have affection for', '(be-)love(-d, -ly, -r), like, friend', 'a primitive root', ''],
+  ['H7462', 'רָעָה', 'râʻâh', 'raw-aw', 'to tend a flock; i.e. pasture it', 'feed(-er), herdman, keep (sheep), pastor, shepherd', 'a primitive root', 'to pasture, tend, graze'],
+  ['G25', 'ἀγαπάω', 'agapáō', 'ag-ap-ah-o', 'to love (in a social or moral sense)', '(be-)love(-ed)', 'perhaps from ἄγαν', ''],
+  ['G2316', 'θεός', 'theós', 'theh-os', 'figuratively, a magistrate; by Hebraism, very', 'X exceeding, God, god(-ly, -ward).', 'of uncertain affinity; a deity, especially (with G3588) the supreme Divinity', ''],
+  ['G2318', 'θεοσεβής', 'theosebḗs', 'theh-os-eb-ace', 'reverent of God, i.e. pious', 'worshipper of God.', 'from G2316 and G4576', ''],
+  ['G2889', 'κόσμος', 'kósmos', 'kos-mos', 'orderly arrangement, i.e. decoration; by implication, the world', 'adorning, world', 'probably from the base of κομίζω', ''],
+];
+
 /* The page's own tools, and the host. Runs before any script of the page. */
 function host(cfg) {
   if (location.port === '') return;
@@ -466,7 +614,7 @@ function host(cfg) {
 (async () => {
   const say = 'and this is a sentence long enough to wrap onto a second line on a phone, as most verses do.';
   const data = path.resolve(path.dirname(TEMPLATE), '..', 'data'), read = (f) => fs.readFileSync(path.join(data, f), 'utf8'), notes = {};
-  const chapter = (book, ch, n) => { for (const [t, suffix] of [['KJV', ''], ['BSB', ' (BSB)']]) notes[`Bible/${t}/${book}/${book} ${ch}${suffix}.md`] = Array.from({ length: n }, (_, i) => `**${i + 1}** Verse ${i + 1} of ${book} ${ch}, ${say} ^${i + 1}`).join('\n\n') + '\n'; };
+  const chapter = (book, ch, n) => { for (const [t, suffix] of [['KJV', ''], ['BSB', ' (BSB)']]) notes[`Bible/${t}/${book}/${book} ${ch}${suffix}.md`] = Array.from({ length: n }, (_, i) => [i + 1, (REAL[t][`${book} ${ch}`] || {})[i + 1]]).filter(([, w]) => w !== null).map(([v, w]) => `**${v}** ${w || `Verse ${v} of ${book} ${ch}, ${say}`} ^${v}`).join('\n\n') + '\n'; };
   chapter('John', 1, 51); chapter('John', 2, 25); chapter('John', 3, 36); chapter('Ruth', 1, 22); chapter('Ruth', 2, 23); chapter('Psalms', 23, 6); chapter('Genesis', 1, 31);
   for (const b of ['3 John', 'Jude', 'Revelation']) chapter(b, 1, 20);
   const vault = H.makeVault({
@@ -476,7 +624,7 @@ function host(cfg) {
     'FAQ/Who wrote Hebrews.md': '# Who wrote Hebrews?\n\nNobody knows.\n', 'Prayers/For the morning.md': '# For the morning\n\nThank you for this day.\n',
     'Bible History/Sources/Josephus.md': '# Josephus\n\nA historian.\n', 'Teaching/Articles/Baptism.md': '---\ntitle: Baptism\n---\n# Baptism\n\nInto one body.\n',
     'Bible/on-this-day.json': read('on-this-day.json'), 'Bible/church-history.json': read('church-history.json'),
-    'Bible/search-data/lex-meta.json': '{"n":14197,"hebrew":8674,"greek":5523}', 'Bible/search-data/lex.json': '[]', 'Bible/search-data/cmx-meta.json': '{"n":1}', 'Bible/search-data/cmx.json': '[]',
+    'Bible/search-data/lex-meta.json': '{"n":14197,"hebrew":8674,"greek":5523}', 'Bible/search-data/lex.json': JSON.stringify(LEX), 'Bible/search-data/cmx-meta.json': '{"n":1}', 'Bible/search-data/cmx.json': '[]',
     'Bible/search-data/mp.json': read('places-map.json'), 'Bible/search-data/bm.json': read('basemap.json'), 'Bible/search-data/em.json': read('em.json'),
     'Bible/search-data/bx.json': '{}', 'Bible/search-data/xr.json': '{}', 'Bible/search-data/cm-42.json': '{}',
   });
